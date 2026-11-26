@@ -234,6 +234,23 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-f
 /* quest tracker */
 #tracker { position: absolute; right: 16px; top: 262px; width: 260px; font-size: 13px; text-shadow: 1px 1px 0 #000, 0 0 4px #000, 0 0 2px #000; }
 #tracker:empty { display: none; }
+/* world events: a panel above the quest tracker */
+#eventPanel { position: absolute; right: 16px; top: 262px; width: 260px; padding: 8px 10px 9px; border-radius: 6px; font-size: 13px;
+  background: linear-gradient(180deg, rgba(60, 28, 8, .82), rgba(30, 16, 6, .78)); border: 1px solid #b8642a; box-shadow: 0 0 12px rgba(255, 120, 40, .25); text-shadow: 1px 1px 0 #000; display: none; }
+#eventPanel .evHead { display: flex; align-items: center; gap: 7px; }
+#eventPanel .evIcon { width: 22px; height: 22px; flex: none; }
+#eventPanel .evName { color: #ffb050; font-weight: 700; font-size: 14px; line-height: 1.15; }
+#eventPanel .evPlace { color: #c8a888; font-size: 11px; }
+#eventPanel .evText { color: #f0e6d0; margin-top: 6px; }
+#eventPanel .evBar { height: 8px; border-radius: 4px; background: rgba(0, 0, 0, .55); border: 1px solid rgba(0, 0, 0, .8); margin-top: 4px; overflow: hidden; }
+#eventPanel .evBar > div { height: 100%; background: linear-gradient(180deg, #ffc060, #d8701a); transition: width .3s; }
+#eventPanel .evBar.hp > div { background: linear-gradient(180deg, #8ae070, #3a9a2a); }
+#eventPanel .evBar.burn > div { background: linear-gradient(180deg, #ff7a4a, #b02a10); }
+#eventPanel .evSub { color: #d8c8b0; font-size: 11px; margin-top: 5px; }
+#eventPanel .evTime { color: #c8a888; font-size: 11px; float: right; margin-top: 6px; }
+#eventPanel.done .evText { color: #ffd860; font-weight: 700; }
+#eventPanel.failed .evText { color: #ff7a6a; font-weight: 700; }
+
 .trTitle { font-family: var(--title-font); font-weight: 700; color: var(--gold); font-size: 14px; letter-spacing: .6px; margin-bottom: 6px; padding-bottom: 3px; display: flex; align-items: center; gap: 6px;
   border-bottom: 1px solid; border-image: linear-gradient(90deg, var(--gold), transparent) 1; }
 .trTitle .svgi { width: 18px; height: 18px; }
@@ -269,6 +286,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-f
 .plate .pcast { display: none; width: 84px; height: 6px; margin: 2px auto 0; border-radius: 2px; overflow: hidden; background: #111; box-shadow: 0 0 0 1px #000; }
 .plate .pcfill { height: 100%; background: linear-gradient(180deg, #ffe680, #f0aa20); }
 .plate.bot .pn { color: #6ab8ff; } .plate.bot .pt { color: #a8d0ff; } .plate.bot .pbar { width: 64px; height: 5px; }
+.plate.escort .pn { color: #6f6; } .plate.escort .pbar { width: 80px; }
+.plate.escort .pfill { background: linear-gradient(180deg, #7cf06a, #2fb52a 50%, #137a12); }
 .plate.bot .pfill { background: linear-gradient(180deg, #7cf06a, #2fb52a 50%, #137a12); }
 .plate.tapped .pn { color: #aaa; } .plate.tapped .pfill { background: linear-gradient(180deg, #bbb, #777 50%, #444); }
 .bubble { display: none; max-width: 230px; margin: 0 auto 7px; padding: 6px 11px; color: #2a1c0c; border-radius: 10px; font-size: 12.5px; font-weight: 600; text-shadow: none; white-space: normal; position: relative; line-height: 1.35;

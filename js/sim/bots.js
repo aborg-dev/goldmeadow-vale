@@ -183,6 +183,16 @@ function stepToward(b, gx, gz, dt, sp, stop) {
 }
 
 // ---------------- combat ----------------
+/**
+ * Send a bot to a world event (sim/worldevents.js). duty: { focus() -> {x, z}, foes() -> [mobs], done() -> bool }.
+ * It goes there, fights the event's foes (even ones already in a fight), and stays until it's over.
+ */
+export function callBot(b, duty) {
+  if (b.dead || b.state === 'fight' || b.event) return false;
+  b.event = duty; b.state = 'event'; b.goal = null; b.evOff = [rand(-6, 6), rand(-6, 6)];
+  return true;
+}
+
 function attackerOf(b) { return G.mobs.find(m => !m.dead && m.state === 'combat' && m.target === b); }
 
 function startFight(b, m) {
@@ -200,14 +210,14 @@ function endFight(b) {
     b.helping = null;
   }
   if (m && m.dead && m.tapper === b) { b.state = 'loot'; b.wait = G.t + rand(1.2, 2.5); }
-  else b.state = 'hunt';
+  else b.state = b.event ? 'event' : 'hunt';
 }
 
 function fight(b, dt) {
   const m = b.target;
   if (!m || m.dead || m.state === 'evade') return endFight(b);
   // don't steal: drop mobs tagged by someone else unless they're attacking us or we're helping
-  if (m.tapper && m.tapper !== b && m.target !== b && b.helping !== m) return endFight(b);
+  if (m.tapper && m.tapper !== b && m.target !== b && b.helping !== m && !m.temp) return endFight(b); // (everyone fights an event's foes)
   const d = dist2d(b.pos, m.pos);
   const range = b.cls === 'mage' ? 20 : 1.9 + m.radius + 0.4;
   if (d > range) {
@@ -288,7 +298,7 @@ function retire(b) {
 }
 
 function revive(b) {
-  b.dead = false; b.hp = Math.round(b.maxHp * 0.6); b.auras = [];
+  b.dead = false; b.hp = Math.round(b.maxHp * 0.6); b.auras = []; b.event = null;
   const x = GRAVEYARD[0] + rand(-3, 3), z = GRAVEYARD[1] + rand(-2, 2);
   b.pos.set(x, heightAt(x, z), z); b.lastPos.copy(b.pos);
   b.hidden = false;
@@ -358,9 +368,23 @@ function updateBot(b, dt) {
       }
       break;
     }
+    case 'event': {
+      const ev = b.event;
+      if (!ev || ev.done()) { b.event = null; b.state = 'town'; b.goal = hubPoint(b); break; }
+      if (b.hp < b.maxHp * 0.6) b.hp = Math.min(b.maxHp, b.hp + b.maxHp * 0.03 * dt); // bandage between fights
+      if (G.t > b.nextScan) {
+        b.nextScan = G.t + rand(0.4, 0.9);
+        let best = null, bd = 45;
+        for (const m of ev.foes()) if (!m.dead && m.state !== 'evade') { const d = dist2d(m.pos, b.pos); if (d < bd) { bd = d; best = m; } }
+        if (best) { startFight(b, best); break; }
+      }
+      const c = ev.focus();
+      moveTo(b, c.x + b.evOff[0], c.z + b.evOff[1], dt, 7, 2.5);
+      break;
+    }
     case 'fight': fight(b, dt); break;
     case 'loot':
-      if (G.t > b.wait) b.state = b.hp < b.maxHp * 0.5 ? 'rest' : 'hunt';
+      if (G.t > b.wait) b.state = b.event ? 'event' : b.hp < b.maxHp * 0.5 ? 'rest' : 'hunt';
       break;
     case 'rest':
       b.hp = Math.min(b.maxHp, b.hp + b.maxHp * 0.06 * dt);

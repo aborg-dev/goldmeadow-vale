@@ -13,6 +13,7 @@ import './shops.js'; // adds the shopkeepers to NPCS
 import { heightAt, surfaceAt, collide, isWater, WATER_Y, LAKE } from './terrain.js';
 import { emit } from './events.js';
 import { spawnBots, updateBots, botDied, botKill, onPlayerLevel, onPlayerDeath } from './bots.js';
+import { updateWorldEvents } from './worldevents.js';
 
 export const SAVE_KEY = 'goldmeadow_save_v1';
 
@@ -61,7 +62,7 @@ export function materialOf(u) {
   if (u.kind === 'player') return u.cls === 'mage' ? 'cloth' : HEAVY_ARMOR.includes(u.equip.chest) ? 'plate' : 'mail';
   if (u.kind === 'bot') return u.cls === 'mage' ? 'cloth' : u.level >= 7 ? 'plate' : 'mail';
   const d = u.def || {};
-  if (d.dummy) return 'straw';
+  if (d.dummy || u.kind === 'escort') return 'straw'; // (the escort's cart: wood and sacks)
   if (d.model === 'crab') return 'shell';
   if (d.beast) return 'flesh';
   if (u.type === 'enforcer' || u.type === 'grizzik') return 'mail';
@@ -491,7 +492,7 @@ export function mobXP(u) {
   return Math.round((40 + u.level * 9) * f * (u.def.elite ? 3 : 1));
 }
 
-function giveXP(n, from) {
+export function giveXP(n, from) {
   const p = G.player;
   if (!n || p.level >= MAX_LEVEL) return;
   p.xp += n;
@@ -588,6 +589,18 @@ function spawnMob(sp) {
   return m;
 }
 
+/**
+ * A mob for a world event (sim/worldevents.js): never respawns, and is cleared away once its corpse
+ * fades. o: { level, hpMul, spread }.
+ */
+export function spawnEventMob(type, x, z, o = {}) {
+  const m = spawnMob({ type, c: [x, z], r: o.spread ?? 0, n: 1 });
+  m.temp = true;
+  if (o.level) { m.level = o.level; mobStats(m); }
+  if (o.hpMul) { m.maxHp = Math.round(m.maxHp * o.hpMul); m.hp = m.maxHp; }
+  return m;
+}
+
 function respawnMob(m) {
   const [x, z] = findSpawnPoint(m.spawn);
   m.home.set(x, 0, z); m.pos.set(x, heightAt(x, z), z);
@@ -629,6 +642,7 @@ function updateMob(m, dt) {
   const p = G.player;
   if (m.state === 'dead') {
     if (G.t > m.corpseUntil && !m.hidden) { m.hidden = true; if (G.target === m) setTarget(null); }
+    if (m.temp) { if (m.hidden) m.gone = true; return; }
     if (G.t >= m.respawnAt) respawnMob(m);
     return;
   }
@@ -644,7 +658,9 @@ function updateMob(m, dt) {
   let moveSpeed = 0;
   const dp = dist2d(m.pos, p.pos);
 
-  if (m.state === 'idle') {
+  if (m.state === 'idle' && m.march) {
+    moveSpeed = m.march(m, dt) || 0; // a world event steers it (marching on a farm, chasing a wagon...)
+  } else if (m.state === 'idle') {
     let botAggro = null;
     if (G.t >= (m.nextBotScan || 0)) {
       m.nextBotScan = G.t + 0.4;
@@ -1239,11 +1255,13 @@ export function updateGame(dt, input) {
   updateNodes();
   for (const m of G.mobs) {
     // cull far idle mobs from heavy updates
-    if (m.state === 'idle' && dist2d(m.pos, G.player.pos) > 120) { if (G.t >= (m.farTick || 0)) m.farTick = G.t + 1; else continue; }
+    if (m.state === 'idle' && !m.march && dist2d(m.pos, G.player.pos) > 120) { if (G.t >= (m.farTick || 0)) m.farTick = G.t + 1; else continue; }
     updateMob(m, dt);
   }
+  if (G.mobs.some(m => m.gone)) for (let i = G.mobs.length - 1; i >= 0; i--) if (G.mobs[i].gone) removeUnit(G.mobs.splice(i, 1)[0]);
   for (const n of G.npcs) updateNPC(n, dt);
   updateBots(dt);
+  updateWorldEvents(dt);
   updateProjectiles(dt);
   updateObjects();
   if (G.target && G.target.kind === 'mob' && G.target.dead && G.target.hidden) setTarget(null);

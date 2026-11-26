@@ -62,6 +62,22 @@ from `localhost` doesn't carry over to the hosted version. Controllers work too,
 | V | Toggle quest voices |
 | F3 | FPS counter (frame time, draw calls, triangles) |
 
+## World events
+
+Every few minutes, somewhere near you, something happens that anyone can join. An orange shield
+marks it on the map and minimap, and a panel shows its objective while you're there. Its foes scale
+with how many are taking part, and the simulated players come and help. Everyone who joins in is
+rewarded by how much they did: gold for a big part, silver for some, bronze for being there.
+
+- **The Greymane Pack** (level 1-3, west of Ashford): wolves come out of Greywood for the village,
+  and then their alpha.
+- **Supplies for the Pass** (level 2-5, the west road): escort Teamster Hobb's handcart from Ashford
+  to the fort on Greyspine Pass. Wolves and Redmasks ambush it on the way.
+- **Redmask Raid on Millbrook** (level 3-5): three waves of raiders try to burn the farmhouse, the
+  barn and the fields. The last wave is led by the Firebrand.
+- **The Barrow King Wakes** (level 7-10, the standing stones on the Barrow Downs): the dead rise,
+  then the Barrow King.
+
 ## Valcrest, the capital
 
 Take the west road out of Ashford, over Greyspine Pass (Marshal Hendry sends you there after *Wolves at the Gate*).
@@ -192,6 +208,7 @@ The simulation (`js/sim/`):
 - `crafting.js` holds the professions: herb and ore nodes, gathering, skill-ups, trainers, and crafting.
 - `cityplan.js` generates Valcrest's plan from a fixed seed: walls, bay, terraces, blocks, streets, piers, slipways, the bridge, and the houses (with the wealth of each part of town).
 - `shops.js` puts a shopkeeper in every shop house, with wares to suit the shop.
+- `worldevents.js` runs the world events: their timers, phases, foes, bots joining in, and rewards.
 - `city.js` holds Valcrest's population (citizens, guards, kids, bard), their homes and daily round, and routing along the streets.
 - `events.js` is how the simulation reports what happens.
 

@@ -164,6 +164,20 @@ function buildObject(def) {
   return g;
 }
 
+/** A teamster's handcart, pushed in front of him (world events' escort). */
+function buildCart() {
+  const g = new THREE.Group(), L = (c) => new THREE.MeshLambertMaterial({ color: c, flatShading: true });
+  const box = (x, y, z, sx, sy, sz, c, ry = 0) => { const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), L(c)); m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = true; g.add(m); return m; };
+  box(0, 0.75, 1.9, 1.5, 0.12, 1.9, 0x6a4a2e);                                   // bed
+  for (const s of [-1, 1]) { box(s * 0.75, 0.98, 1.9, 0.08, 0.38, 1.9, 0x5a3a22); box(s * 0.35, 0.82, 0.55, 0.08, 0.08, 1.0, 0x4a3222); } // sides, shafts
+  box(0, 0.98, 2.85, 1.5, 0.38, 0.08, 0x5a3a22);
+  for (const s of [-1, 1]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.12, 10), L(0x3a2a1a)); w.rotation.z = Math.PI / 2; w.position.set(s * 0.85, 0.5, 2.0); w.castShadow = true; g.add(w); }
+  // the load: barrels, sacks and a crate under a tarp
+  for (const [x, z] of [[-0.38, 1.5], [0.38, 1.5]]) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.62, 8), L(0x7a5232)); b.position.set(x, 1.12, z); b.castShadow = true; g.add(b); }
+  box(0, 1.1, 2.35, 1.2, 0.55, 0.7, 0xc8b890); box(0.1, 1.45, 2.3, 0.9, 0.2, 0.5, 0x8a7a5a);
+  return g;
+}
+
 function onSpawn(u) {
   if (u.kind === 'object') {
     const g = buildObject(u.def);
@@ -183,6 +197,7 @@ function onSpawn(u) {
     return;
   }
   attachModel(u, u.kind === 'mob' ? makeModelFor(u.def) : makeHumanoid(u.look));
+  if (u.cart) u.mesh.add(buildCart());
   if (u.kind === 'npc') {
     const mk = makeMarker();
     mk.scale.multiplyScalar(1 / u.mesh.scale.x); // same size above small NPCs (Pip) as above everyone else
@@ -218,12 +233,13 @@ function animState(u) {
     }
     case 'mob': return u.def.dummy ? { speed: 0, attack: -1 } : { speed: u.moveSpeed, attack: swing(u, 0.5), cast: !!u.cast };
     case 'bot': return { speed: u.moveSpeed, attack: swing(u, 0.45), cast: !!u.cast, sit: u.sitting };
+    case 'escort': return { speed: u.moveSpeed, attack: -1 };
     case 'citizen': return { speed: u.moveSpeed, attack: -1, sit: !!u.sat, cast: u.role === 'bard' && u.mode === 'bard' && !u.moveSpeed && Math.sin(G.t * 0.3) > -0.6 };
     default: return { speed: 0, attack: -1 };
   }
 }
 // how far away each kind of unit is still animated
-const ANIM_RANGE = { player: 1e9, mob: 120, bot: 130, npc: 150, citizen: 90 };
+const ANIM_RANGE = { player: 1e9, mob: 120, bot: 130, npc: 150, citizen: 90, escort: 150 };
 
 function updateUnit(u, dt) {
   const m = u.mesh; if (!m) return;

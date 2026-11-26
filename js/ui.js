@@ -14,6 +14,7 @@ import { timeLabel } from './sky.js';
 import { say, stopVoice, isSpeaking, replayLast, voiceOn } from './voice.js';
 import { PROFESSIONS, RECIPES, TRAINERS, PROF_RANKS, directionsLine, moneyText } from './sim/data.js';
 import { knownRecipes, craftableCount, craftProblem, startCraft, difficulty, DIFF_COLOR, trainOptions, train, profOf, canGather } from './sim/crafting.js';
+import { eventNear, eventStatus } from './sim/worldevents.js';
 export function iconSpec(spec, fallbackColor = '#ddd') { const [g, c] = String(spec || 'question').split(':'); return svgIcon(g, c || fallbackColor); }
 
 const $ = (id) => document.getElementById(id);
@@ -273,6 +274,7 @@ export function createNameplate(u) {
   const bubble = '<div class="bubble"></div>';
   if (u.kind === 'npc' || u.kind === 'citizen') el.innerHTML = `${bubble}<div class="pn">${esc(u.name)}</div>${u.title ? `<div class="pt">&lt;${esc(u.title)}&gt;</div>` : ''}`;
   else if (u.kind === 'bot') el.innerHTML = `${bubble}<div class="pn"><span class="pl"></span> ${esc(u.name)}</div>${u.guild ? `<div class="pt">&lt;${esc(u.guild)}&gt;</div>` : ''}<div class="pbar"><div class="pfill"></div></div>`;
+  else if (u.kind === 'escort') el.innerHTML = `${bubble}<div class="pn">${esc(u.name)}</div>${u.title ? `<div class="pt">&lt;${esc(u.title)}&gt;</div>` : ''}<div class="pbar"><div class="pfill"></div></div>`;
   else if (u.kind === 'player') el.innerHTML = bubble;
   else el.innerHTML = `<div class="pn"><span class="pl"></span> ${esc(u.name)}</div><div class="pbar"><div class="pfill"></div></div><div class="pcast"><div class="pcfill"></div></div>`;
   $('plates').appendChild(el);
@@ -398,6 +400,19 @@ function updateMinimap() {
       ctx.strokeText(ch, x, y); ctx.fillStyle = '#ffd200'; ctx.fillText(ch, x, y);
     } else { ctx.fillStyle = '#ffe080'; ctx.beginPath(); ctx.arc(x, y, 2.5, 0, 7); ctx.fill(); }
   }
+  for (const ev of liveEvents()) {
+    const f = ev.focus(); let [x, y] = toMap(f.x, f.z);
+    if (Math.hypot(f.x - p.pos.x, f.z - p.pos.z) > 600) continue;
+    const a = Math.atan2(y - S / 2, x - S / 2), out = Math.hypot(x - S / 2, y - S / 2) > S / 2 - 12;
+    if (out) {
+      x = S / 2 + Math.cos(a) * (S / 2 - 9); y = S / 2 + Math.sin(a) * (S / 2 - 9);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a + Math.PI / 2); ctx.fillStyle = '#ff9a3a'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(5, 4); ctx.lineTo(-5, 4); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+    } else {
+      ctx.strokeStyle = 'rgba(255,150,60,0.6)'; ctx.setLineDash([4, 3]); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, ev.def.r / R * S / 2, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+      drawEventIcon(ctx, x, y, 0.9, ev.state === 'active');
+    }
+  }
   if (G.waypoint) {
     let [x, y] = toMap(G.waypoint.x, G.waypoint.z);
     const a = Math.atan2(y - S / 2, x - S / 2), out = Math.hypot(x - S / 2, y - S / 2) > S / 2 - 10;
@@ -477,6 +492,10 @@ function mapHoverHtml(h) {
     return `<div class="tt-title">${esc(n.name)}</div>${n.title ? `<div class="tt-dim">&lt;${esc(n.title)}&gt;</div>` : ''}` + list.map(e => questLine(e.qid)).join('');
   }
   if (h.kind === 'area') return [...new Set(h.qids)].map(questLine).join('').replace('margin-top:6px;', '');
+  if (h.kind === 'event') {
+    const st = eventStatus(h.ev), d = h.ev.def;
+    return `<div class="tt-title" style="color:#ffb050">${esc(d.name)}</div><div class="tt-dim">Event · ${esc(d.place)} · level ${d.level[0]}-${d.level[1]}</div><div style="margin-top:4px">${esc(st ? st.text : '')}</div>`;
+  }
   if (h.kind === 'landmark') return `<div class="tt-title">${esc(h.L.name)}</div>${h.L.desc ? `<div class="tt-dim">${esc(h.L.desc[0].toUpperCase() + h.L.desc.slice(1))}.</div>` : ''}`;
   return '';
 }
@@ -565,6 +584,14 @@ export function drawWorldMap() {
     const hot = Math.hypot(mx - x, my - (y - 12)) < 13;
     if (hot) hover = { kind: 'npc', npc: n };
     label(ch, x, y - 12, `bold ${Math.round((hot ? 27 : 22) * ui)}px Georgia`, n.questMarker === 'prog' ? '#b8b8b8' : '#ffd200', 4.5);
+  }
+  // world events, running or about to
+  for (const ev of liveEvents()) {
+    const f = ev.focus(), [x, y] = toMap(f.x, f.z), r = ev.def.r / span * S;
+    ctx.fillStyle = 'rgba(255,130,40,0.16)'; ctx.strokeStyle = 'rgba(255,150,60,0.8)'; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
+    ctx.beginPath(); ctx.arc(x, y, Math.max(r, 8), 0, 7); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+    drawEventIcon(ctx, x, y, 1.3 * ui, ev.state === 'active');
+    if (!hover && Math.hypot(mx - x, my - y) < 14 * ui) hover = { kind: 'event', ev };
   }
   if (!hover && hovered.length) hover = { kind: 'area', qids: hovered };
   if (G.waypoint) { const [x, y] = toMap(G.waypoint.x, G.waypoint.z); ctx.fillStyle = '#7fe0ff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill(); ctx.stroke(); }
@@ -924,7 +951,37 @@ export function showDeath(show) { $('deathWin').style.display = show ? 'block' :
 
 // ---------------- per-frame ----------------
 let mmTimer = 0;
+// ---------------- world events (sim/worldevents.js) ----------------
+const EVENT_ICON = '<svg class="evIcon" viewBox="0 0 24 24"><path d="M12 2 L20 5 V11 C20 16.5 16.5 20.5 12 22 C7.5 20.5 4 16.5 4 11 V5 Z" fill="#d8701a" stroke="#2a1204" stroke-width="1.5"/><path d="M12 6.5 V13.5 M12 16.2 V17.4" stroke="#fff3d0" stroke-width="2.4" stroke-linecap="round"/></svg>';
+let evTimer = 0, evShown = '';
+function updateEventPanel(dt) {
+  evTimer -= dt; if (evTimer > 0) return; evTimer = 0.25;
+  const el = $('eventPanel'), p = G.player, ev = eventNear(p.pos.x, p.pos.z), st = ev && eventStatus(ev);
+  if (!st) { if (evShown) { el.style.display = 'none'; evShown = ''; $('tracker').style.top = ''; } return; }
+  const bar = (frac, cls = '') => `<div class="evBar ${cls}"><div style="width:${Math.round(100 * Math.max(0, Math.min(1, frac)))}%"></div></div>`;
+  const html = `<div class="evHead">${EVENT_ICON}<div><div class="evName">${esc(st.name)}</div>${st.place ? `<div class="evPlace">Event · ${esc(st.place)}</div>` : ''}</div></div>`
+    + (st.time != null ? `<div class="evTime">${Math.floor(Math.max(0, st.time) / 60)}:${String(Math.floor(Math.max(0, st.time) % 60)).padStart(2, '0')}</div>` : '')
+    + `<div class="evText">${esc(st.text)}${st.tier ? ` <span style="color:#e8d8b0;font-weight:400">(${st.tier})</span>` : ''}</div>`
+    + (st.warm || st.done ? '' : bar(st.frac, st.bar))
+    + (st.sub ? `<div class="evSub">${esc(st.sub.text)}</div>${bar(st.sub.frac, st.sub.bar)}` : '');
+  el.className = st.done ? (st.ok ? 'done' : 'failed') : '';
+  if (html !== evShown) { el.innerHTML = html; evShown = html; }
+  el.style.display = 'block';
+  $('tracker').style.top = (262 + el.offsetHeight + 10) + 'px';
+}
+/** Events worth showing on the maps: about to start, or running. */
+const liveEvents = () => (G.worldEvents || []).filter(e => e.state === 'warmup' || e.state === 'active');
+function drawEventIcon(ctx, x, y, s, pulse) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  if (pulse) { ctx.globalAlpha = 0.35 + 0.25 * Math.sin(performance.now() / 250); ctx.fillStyle = '#ff9a3a'; ctx.beginPath(); ctx.arc(0, 0, 11, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
+  ctx.fillStyle = '#d8701a'; ctx.strokeStyle = '#2a1204'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(6.5, -5.5); ctx.lineTo(6.5, 0); ctx.quadraticCurveTo(6, 6, 0, 8.5); ctx.quadraticCurveTo(-6, 6, -6.5, 0); ctx.lineTo(-6.5, -5.5); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = '#fff3d0'; ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(0, -4.5); ctx.lineTo(0, 1.5); ctx.moveTo(0, 4); ctx.lineTo(0, 4.6); ctx.stroke();
+  ctx.restore();
+}
+
 export function updateUI(camera, dt) {
+  updateEventPanel(dt);
   updateFrames();
   updateActionBar();
   updateCastBar();

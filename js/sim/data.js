@@ -285,6 +285,11 @@ export const MOBS = {
   stalker: { name: 'Pinewatch Stalker', lv: [5, 7], model: 'wolf', color: 0x8a8478, scale: 1.12, radius: 1.0, junk: ['wolf_fang'], beast: true, aggro: 1.1 },
   scout: { name: 'Rustclaw Scout', lv: [6, 8], model: 'goblin', colors: { skin: 0x7aa04a, shirt: 0x4a5a2a, pants: 0x3a3022 }, weapon: 'dagger', radius: 0.55, junk: ['rusty_gear'], humanoid: true, aggro: 1 },
   prowler: { name: 'Barrow Prowler', lv: [7, 9], model: 'wolf', color: 0x3a3a46, scale: 1.25, radius: 1.1, junk: ['wolf_fang'], beast: true, aggro: 1.1 },
+  // ---- world events (sim/worldevents.js) ----
+  alpha: { name: 'Greymane Alpha', lv: [3, 3], model: 'wolf', color: 0x45474e, scale: 1.45, radius: 1.2, junk: ['wolf_fang'], beast: true, aggro: 1.2, atkSpeed: 1.8 },
+  firebrand: { name: 'Redmask Firebrand', lv: [5, 5], model: 'human', colors: { shirt: 0x8a1a1a, pants: 0x2a1a14, mask: 0xdd2211, skin: 0xc8946c, cape: 0x5a1010 }, weapon: 'club', scale: 1.15, radius: 0.7, junk: ['torn_cloth', 'dull_coin'], humanoid: true, aggro: 1, special: { name: 'Fire Burst', cd: 10, radius: 6, dmg: 1.3 } },
+  risen: { name: 'Barrow Risen', lv: [7, 8], model: 'human', colors: { shirt: 0x4a4a46, pants: 0x34342f, skin: 0x9aa392, helm: 0x6a6a5a }, weapon: 'sword', radius: 0.6, junk: ['torn_cloth', 'dull_coin'], humanoid: true, aggro: 1 },
+  barrow_king: { name: 'The Barrow King', lv: [10, 10], elite: true, boss: true, model: 'human', colors: { shirt: 0x2a2a34, pants: 0x1e1e24, skin: 0x8a9488, helm: 0xb8a050, cape: 0x3a2a5a, shoulders: 0x8a8a6a }, weapon: 'sword', scale: 1.55, radius: 1.0, junk: ['dull_coin'], humanoid: true, aggro: 1, special: { name: 'Grave Slam', cd: 11, radius: 8, dmg: 1.6 } },
   dummy: { name: 'Training Dummy', lv: [5, 5], model: 'dummy', dummy: true, boss: true, radius: 0.6, aggro: 0 },
 };
 
