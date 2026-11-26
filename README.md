@@ -8,9 +8,16 @@ zone with a walled capital city, two classes, 24 quests, levels 1–10, and two 
 ES modules don't load over `file://`, so serve the folder over HTTP:
 
 ```sh
-npm start              # python3 serve.py 8000 (no-cache static server)
+npm start              # python3 serve.py, port 8000
 # then open http://localhost:8000
 ```
+
+The server listens on all network interfaces, so phones, laptops, and other computers on the same network can play
+too. It prints the addresses to use, such as `http://192.168.1.20:8000`. To keep it to this machine only, run
+`python3 serve.py 8000 127.0.0.1`.
+
+Browsers only enable controllers on secure pages: `localhost` or HTTPS, like the GitHub Pages version. On another
+device, a plain `http://<ip>` address gives you keyboard and mouse but no gamepad.
 
 Three.js comes in the repo under `vendor/three/` (only the files the game uses), so nothing needs to be installed.
 To upgrade it, run `npm install three@<version>` and then `npm run vendor`.
