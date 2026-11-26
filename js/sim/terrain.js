@@ -199,6 +199,33 @@ export function addBox(cx, cz, w, d) {
     const k = i + ',' + j; if (!boxGrid.has(k)) boxGrid.set(k, []); boxGrid.get(k).push(b);
   }
 }
+/**
+ * A box at any angle (walls and furniture inside houses): centre, half-sizes, and rotation (the same
+ * frame as js/world.js: local x runs along (cos r, -sin r), local z along (sin r, cos r)).
+ */
+const obbGrid = new Map();
+export function addOBB(cx, cz, hw, hd, rot) {
+  const o = { cx, cz, hw, hd, c: Math.cos(rot), s: Math.sin(rot) }, R = Math.hypot(hw, hd) + 2;
+  for (let i = Math.floor((cx - R) / BCELL); i <= Math.floor((cx + R) / BCELL); i++) for (let j = Math.floor((cz - R) / BCELL); j <= Math.floor((cz + R) / BCELL); j++) {
+    const k = i + ',' + j; if (!obbGrid.has(k)) obbGrid.set(k, []); obbGrid.get(k).push(o);
+  }
+}
+function collideOBB(p, r) {
+  const list = obbGrid.get(Math.floor(p.x / BCELL) + ',' + Math.floor(p.z / BCELL)); if (!list) return;
+  for (const o of list) {
+    const dx = p.x - o.cx, dz = p.z - o.cz, lx = dx * o.c - dz * o.s, lz = dx * o.s + dz * o.c;
+    if (Math.abs(lx) > o.hw + r || Math.abs(lz) > o.hd + r) continue;
+    const qx = Math.max(-o.hw, Math.min(o.hw, lx)), qz = Math.max(-o.hd, Math.min(o.hd, lz));
+    let px = lx - qx, pz = lz - qz, d = Math.hypot(px, pz);
+    if (d > 1e-4) { if (d >= r) continue; px = px / d * (r - d); pz = pz / d * (r - d); }
+    else { // inside: out through the nearest side
+      const ex = o.hw + r - Math.abs(lx), ez = o.hd + r - Math.abs(lz);
+      if (ex < ez) { px = Math.sign(lx || 1) * ex; pz = 0; } else { px = 0; pz = Math.sign(lz || 1) * ez; }
+    }
+    p.x += px * o.c + pz * o.s; p.z += -px * o.s + pz * o.c;
+  }
+}
+
 /** Boxes near a point (for quick overlap tests). */
 export function boxesNear(x, z) { return boxGrid.get(Math.floor(x / BCELL) + ',' + Math.floor(z / BCELL)) || []; }
 
@@ -227,6 +254,7 @@ export function collide(p, r) {
       if (d < m && d > 0.0001) { p.x += dx / d * (m - d); p.z += dz / d * (m - d); }
     }
   }
+  collideOBB(p, r);
   p.x = Math.max(X0 + EDGE, Math.min(X0 + SIZE_X - EDGE, p.x));
   p.z = Math.max(Z0 + EDGE, Math.min(Z0 + SIZE_Z - EDGE, p.z));
 }

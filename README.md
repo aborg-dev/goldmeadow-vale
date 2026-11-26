@@ -68,7 +68,11 @@ Take the west road out of Ashford, over Greyspine Pass (Marshal Hendry sends you
 Valcrest wraps around a bay of the sound: a waterfront of quays, piers and slipways, a wharf on a peninsula, and an
 island fort with a lighthouse at the end of a long bridge. Its walls run round the landward sides; inside, the city
 climbs in three terraces from Lowtown and the harbour up to Crownhill and the keep, through a tangle of crooked
-streets and several hundred houses. Its districts are:
+streets and about a hundred houses. Every house can be walked into (the roof and upper floor fade away
+while you're inside), and they follow the city's fortunes: stone manors with gardens on Crownhill, merchants'
+shops and workshops on the middle terrace and along the main streets, and cramped timber homes in Lowtown and
+by the water. Each townsperson has a home: by day they work or walk the streets, some spend the evening at the
+Copper Kettle, and at night everyone goes home and the windows light up. Its districts are:
 
 - the Crown Plaza, with its fountain and market stalls
 - the Cathedral of the Dawn
@@ -182,8 +186,8 @@ The simulation (`js/sim/`):
 - `terrain.js` holds the terrain height, water, roads, regions, and the collision shapes.
 - `bots.js` holds the simulated players: AI, chat, and reactions.
 - `crafting.js` holds the professions: herb and ore nodes, gathering, skill-ups, trainers, and crafting.
-- `cityplan.js` generates Valcrest's plan from a fixed seed: walls, bay, terraces, blocks, streets, piers, slipways, and the bridge.
-- `city.js` holds Valcrest's population (citizens, guards, kids, bard) and routing along the streets.
+- `cityplan.js` generates Valcrest's plan from a fixed seed: walls, bay, terraces, blocks, streets, piers, slipways, the bridge, and the houses (with the wealth of each part of town).
+- `city.js` holds Valcrest's population (citizens, guards, kids, bard), their homes and daily round, and routing along the streets.
 - `events.js` is how the simulation reports what happens.
 
 The browser client (`js/`):
@@ -192,6 +196,7 @@ The browser client (`js/`):
 - `view.js` gives units and objects their models, animates them, draws spell effects, and turns simulation events into sounds and UI.
 - `view-city.js` holds Valcrest's decoration: the statue, pigeons, fountain spray, bells, and fireworks.
 - `world.js` builds the terrain mesh, vegetation, buildings, and the map image, and registers their collision shapes.
+- `houses.js` builds enterable houses: walls with real openings, glazed windows, furniture to suit the owner, and an upper storey and roof that hide while you're inside.
 - `models.js` holds procedural low-poly character models with jointed limbs, and their animation.
 - `ui.js` holds the HUD, windows, nameplates, floating combat text, and minimap.
 - `settings.js` holds the player's settings (saved per browser) and `settings-ui.js` the Settings window.

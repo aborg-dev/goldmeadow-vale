@@ -218,7 +218,7 @@ function animState(u) {
     }
     case 'mob': return u.def.dummy ? { speed: 0, attack: -1 } : { speed: u.moveSpeed, attack: swing(u, 0.5), cast: !!u.cast };
     case 'bot': return { speed: u.moveSpeed, attack: swing(u, 0.45), cast: !!u.cast, sit: u.sitting };
-    case 'citizen': return { speed: u.moveSpeed, attack: -1, cast: u.role === 'bard' && Math.sin(G.t * 0.3) > -0.6 };
+    case 'citizen': return { speed: u.moveSpeed, attack: -1, sit: !!u.sat, cast: u.role === 'bard' && u.mode === 'bard' && !u.moveSpeed && Math.sin(G.t * 0.3) > -0.6 };
     default: return { speed: 0, attack: -1 };
   }
 }

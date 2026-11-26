@@ -15,8 +15,10 @@ import { spawnBots, updateBots, botDied, botKill, onPlayerLevel, onPlayerDeath }
 
 export const SAVE_KEY = 'goldmeadow_save_v1';
 
+/** Seconds in a full day (sunrise ~0.25, sunset ~0.75 of the day). */
+export const DAY_LENGTH = 1200;
 export const G = {
-  t: 0, units: [], mobs: [], npcs: [], bots: [], objects: [], nodes: [], citizens: [], projectiles: [],
+  t: 0, dayTime: 0.33, units: [], mobs: [], npcs: [], bots: [], objects: [], nodes: [], citizens: [], projectiles: [],
   player: null, target: null, loot: null,
 };
 
@@ -1228,6 +1230,7 @@ export function updatePlayer(dt, input) {
 // ======================================================================
 export function updateGame(dt, input) {
   G.t += dt;
+  G.dayTime = (G.dayTime + dt / DAY_LENGTH) % 1;
   runTimers();
   updatePlayer(dt, input);
   exploreTick -= dt; if (exploreTick <= 0) { exploreTick = 0.4; checkExplore(); }

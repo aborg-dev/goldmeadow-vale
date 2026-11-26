@@ -5,12 +5,14 @@
 import * as THREE from 'three';
 import { CITY, cp, cd, cdl, ZONES, zp, DISTRICTS } from './sim/data.js';
 import {
-  WALL, GATE, wallSD, waterSD as harbourSD, seaSD, toWater, BAY, BRIDGE, RAMPS, STREETS, LEVEL, UPPER, MIDDLE, levelOf, RESERVED, STREET_SEGS, BLOCKS, PIERS, DECKS, streetEdgeDist, cityGround, segDist,
+  WALL, GATE, wallSD, waterSD as harbourSD, seaSD, toWater, BAY, BRIDGE, RAMPS, STREETS, LEVEL, UPPER, MIDDLE, levelOf, RESERVED, STREET_SEGS, BLOCKS, PIERS, DECKS, HOUSES, rectCorners, rectsOverlap, streetEdgeDist, cityGround, segDist,
 } from './sim/cityplan.js';
 import {
   X0, Z0, SIZE_X, SIZE_Z, CX, CZ, NX, NZ, ROW, STEP, heights, LAKE, QUARRY, WATER_Y, WILDS, hash, fbm, smooth, dist, inField, FIELDS, ROADS, isWater, boxes, boxesNear, roadDist,
-  heightAt as groundAt, groundHeight, cityWaterSD, addBox as tAddBox, addCircle as tAddCircle, collide,
+  heightAt as groundAt, groundHeight, cityWaterSD, addBox as tAddBox, addCircle as tAddCircle, addOBB as tAddOBB, collide,
 } from './sim/terrain.js';
+import { initHouses, house, houseAt, setInside, HOUSE_RECS } from './houses.js';
+export { houseAt, setInside, HOUSE_RECS };
 import * as FX from './fx.js';
 import { texturize } from './pixtex.js';
 export { heightAt, isWater, regionAt, roadDist, collide, LAKE, QUARRY, WATER_Y, ROADS, fbm } from './sim/terrain.js';
@@ -45,14 +47,16 @@ const OFF = { x: 0, z: 0 };
 const heightAt = (x, z) => groundAt(x + OFF.x, z + OFF.z);
 const addBox = (x, z, w, d) => tAddBox(x + OFF.x, z + OFF.z, w, d);
 const addCircle = (x, z, r) => tAddCircle(x + OFF.x, z + OFF.z, r);
+const addOBB = (x, z, hw, hd, rot) => tAddOBB(x + OFF.x, z + OFF.z, hw, hd, rot);
 function withZone(zone, fn) {
   const [dx, dz] = ZONES[zone];
-  const n = { b: BOXLIST.length, e: EMISSIVE.length, s: STATIC.length, sm: smokeSources.length, l: lightSpots.length };
+  const n = { b: BOXLIST.length, e: EMISSIVE.length, gl: GLASS.length, s: STATIC.length, sm: smokeSources.length, l: lightSpots.length };
   const g = new THREE.Group(); g.position.set(dx, 0, dz); scene.add(g);
   const prev = scene; scene = g; OFF.x = dx; OFF.z = dz;
   try { fn(); } finally { scene = prev; OFF.x = OFF.z = 0; }
   for (let i = n.b; i < BOXLIST.length; i++) { BOXLIST[i][0] += dx; BOXLIST[i][2] += dz; }
   for (let i = n.e; i < EMISSIVE.length; i++) { EMISSIVE[i][0] += dx; EMISSIVE[i][2] += dz; }
+  for (let i = n.gl; i < GLASS.length; i++) { GLASS[i][0] += dx; GLASS[i][2] += dz; }
   for (let i = n.s; i < STATIC.length; i++) { STATIC[i].x += dx; STATIC[i].z += dz; }
   for (let i = n.sm; i < smokeSources.length; i++) { smokeSources[i].x += dx; smokeSources[i].z += dz; }
   for (let i = n.l; i < lightSpots.length; i++) { lightSpots[i].x += dx; lightSpots[i].z += dz; }
@@ -160,7 +164,12 @@ function frame(ox, oz, rot) {
 }
 
 const EMISSIVE = [];
-function glow(x, y, z, sx, sy, sz, color) { EMISSIVE.push([x, y, z, sx, sy, sz, color]); }
+function glow(x, y, z, sx, sy, sz, color, ry = 0) { EMISSIVE.push([x, y, z, sx, sy, sz, color, ry]); }
+/** Window panes: dark glass by day, warm light at night (sky.js sets the colour). */
+const GLASS = [];
+function glass(x, y, z, sx, sy, sz, ry = 0) { GLASS.push([x, y, z, sx, sy, sz, ry]); }
+const BOXGEO = new THREE.BoxGeometry(1, 1, 1);
+let boxMat = null;
 
 // ---------- builders ----------
 let scene;
@@ -182,52 +191,10 @@ function gableGeo(w, d, h) {
 
 /** Every building's footprint [x, z, w, d, rotation], for drawing the map. */
 const FOOTPRINTS = [];
+/** A building you can walk into (see houses.js). o.type: home, inn, smithy, chapel, barn, mill, shop... */
 function building(x, z, w, d, h, rot, o = {}) {
-  const wall = o.wall ?? 0xd8c9a8, roof = o.roof ?? 0x8a3a2a, beam = o.beam ?? 0x4a3222;
-  const y0 = Math.min(heightAt(x - w / 2, z - d / 2), heightAt(x + w / 2, z - d / 2), heightAt(x - w / 2, z + d / 2), heightAt(x + w / 2, z + d / 2), heightAt(x, z));
-  const f = frame(x, z, rot);
-  const by = y0 - 2;
-  let [cx, cz] = f(0, 0);
-  box(cx, by + (h + 2) / 2, cz, w, h + 2, d, wall, rot);
-  // stone foundation
-  box(cx, y0 + 0.3, cz, w + 0.3, 0.6, d + 0.3, 0x777068, rot);
-  // corner posts and beams (timber framing; stone manors and warehouses are plain)
-  if (!o.plain) {
-    for (const [lx, lz] of [[-w / 2, -d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [w / 2, d / 2]]) {
-      const [px, pz] = f(lx, lz); box(px, y0 + h / 2, pz, 0.45, h, 0.45, beam, rot);
-    }
-    for (const s of [-1, 1]) {
-      let [px, pz] = f(0, s * d / 2); box(px, y0 + h * 0.55, pz, w, 0.3, 0.5, beam, rot);
-      [px, pz] = f(s * w / 2, 0); box(px, y0 + h * 0.55, pz, 0.5, 0.3, d, beam, rot);
-      [px, pz] = f(0, s * d / 2); box(px, y0 + h - 0.1, pz, w, 0.3, 0.5, beam, rot);
-    }
-  }
-  // door
-  [cx, cz] = f(0, d / 2 + 0.05); box(cx, y0 + 1.2, cz, 1.6, 2.4, 0.25, 0x3a2414, rot);
-  // windows
-  for (const lx of [-w / 4, w / 4]) { const [px, pz] = f(lx, d / 2 + 0.05); glow(px, y0 + h * 0.72, pz, 1.0, 0.9, 0.2, 0xffd27a); }
-  for (const s of [-1, 1]) { const [px, pz] = f(s * (w / 2 + 0.05), 0); glow(px, y0 + h * 0.72, pz, 0.2, 0.9, 1.0, 0xffd27a); }
-  // roof
-  const rh = o.roofH ?? Math.min(w, d) * 0.55;
-  staticMesh(o.ridgeX ? gableGeo(d + 1.2, w + 1.4, rh) : gableGeo(w + 1.4, d + 1.2, rh), roof, x, y0 + h, z, rot + (o.ridgeX ? Math.PI / 2 : 0), { double: true });
-  // chimney
-  if (o.chimney) { const [px, pz] = f(w / 4, -d / 4); box(px, y0 + h + rh * 0.6, pz, 0.9, rh * 1.2, 0.9, 0x6a625a, rot); if (o.smoke !== false) smokeSources.push({ x: px, y: y0 + h + rh * 1.2 + 0.1, z: pz, chimney: true }); }
-  FOOTPRINTS.push([x + OFF.x, z + OFF.z, w, d, rot]);
-  const q = rot / (Math.PI / 2);
-  if (Math.abs(q - Math.round(q)) < 0.02) {
-    const odd = Math.abs(Math.round(q)) % 2 === 1;
-    addBox(x, z, odd ? d : w, odd ? w : d);
-  } else {
-    // turned at an angle: cover the footprint with a row of circles instead of a box
-    const long = Math.max(w, d), short = Math.min(w, d), alongW = w >= d, n = Math.max(2, Math.ceil(long / (short * 0.6)));
-    for (let k = 0; k < n; k++) {
-      const t = (k + 0.5) / n - 0.5, [px, pz] = alongW ? f(t * (long - short * 0.5), 0) : f(0, t * (long - short * 0.5));
-      addCircle(px, pz, short / 2 + 0.15);
-    }
-  }
-  return y0;
+  return house(x, z, w, d, h, rot, { ...o, wealth: o.wealth ?? 'middle' });
 }
-
 function fence(x1, z1, x2, z2, color = 0x7a5a3a) {
   const len = Math.hypot(x2 - x1, z2 - z1), n = Math.max(1, Math.round(len / 2.5));
   const ang = Math.atan2(x2 - x1, z2 - z1);
@@ -384,19 +351,19 @@ function placeVegetation() {
 
 // ---------- locations ----------
 function buildVillage() {
-  building(-15, -13, 14, 10, 5, 0, { wall: 0xe0d2b0, roof: 0x6a3a2a, chimney: true }); // inn
-  building(18, -14, 10, 8, 4.2, 0, { wall: 0xb8ab90, roof: 0x4a4a52, chimney: true }); // smithy
-  building(-29, 17, 7, 7, 3.6, Math.PI / 2, { roof: 0x8a5a2a });
-  building(28, 18, 7, 7, 3.6, -Math.PI / 2, { roof: 0x7a3a3a });
-  building(-15, 31, 7, 8, 3.6, Math.PI, { roof: 0x6a4a2a });
-  building(31, -1, 7, 7, 3.6, -Math.PI / 2, { roof: 0x8a5a2a });
-  building(14, 34, 8, 7, 3.6, Math.PI, { roof: 0x7a3a3a });
+  building(-15, -13, 14, 10, 5, 0, { wall: 0xe0d2b0, roof: 0x6a3a2a, chimney: true, type: 'inn', smoke: true }); // inn
+  building(18, -14, 10, 8, 4.2, 0, { wall: 0xb8ab90, roof: 0x4a4a52, chimney: true, type: 'smithy' }); // smithy
+  building(-29, 17, 7, 7, 3.6, Math.PI / 2, { wealth: 'poor', roof: 0x8a5a2a });
+  building(28, 18, 7, 7, 3.6, -Math.PI / 2, { wealth: 'poor', roof: 0x7a3a3a });
+  building(-15, 31, 7, 8, 3.6, Math.PI, { wealth: 'poor', roof: 0x6a4a2a });
+  building(31, -1, 7, 7, 3.6, -Math.PI / 2, { wealth: 'poor', roof: 0x8a5a2a });
+  building(14, 34, 8, 7, 3.6, Math.PI, { wealth: 'poor', roof: 0x7a3a3a });
   // chapel
-  const cy = building(-2, -38, 9, 15, 5.5, 0, { wall: 0xd8d2c4, roof: 0x4a4a5a });
-  box(-2, cy + 7, -44.5, 3.6, 14, 3.6, 0xd0cabb);
+  const cy = building(-2, -38, 9, 15, 5.5, 0, { wall: 0xd8d2c4, roof: 0x4a4a5a, type: 'chapel', chimney: false });
+  box(-2, cy + 7, -47.4, 3.6, 14, 3.6, 0xd0cabb); addBox(-2, -47.4, 3.6, 3.6); // the bell tower, behind the chapel
   const sp = new THREE.Mesh(new THREE.ConeGeometry(2.8, 5, 4), lambert(0x4a4a5a, { flatShading: true }));
-  sp.position.set(-2, cy + 16.5, -44.5); sp.rotation.y = Math.PI / 4; sp.castShadow = true; scene.add(sp);
-  glow(-2, cy + 12, -42.6, 1.0, 1.4, 0.2, 0xfff0c0);
+  sp.position.set(-2, cy + 16.5, -47.4); sp.rotation.y = Math.PI / 4; sp.castShadow = true; scene.add(sp);
+  glow(-2, cy + 12, -45.5, 1.0, 1.4, 0.2, 0xfff0c0);
   // graveyard
   fence(9, -36, 22, -36); fence(22, -36, 22, -22); fence(9, -36, 9, -28);
   for (let i = 0; i < 9; i++) { const x = 11.5 + (i % 3) * 4, z = -33.5 + Math.floor(i / 3) * 3.2; box(x, heightAt(x, z) + 0.5, z, 0.9, 1.1, 0.25, 0x8a8a8a); }
@@ -442,8 +409,8 @@ function signpost(x, z) {
 
 const FIELDS_LOCAL = [[95, 48, 117, 76], [127, 48, 152, 76]];
 function buildFarm() {
-  building(106, 12, 10, 8, 4, 0, { wall: 0xe8dcc0, roof: 0x7a4a2a, chimney: true });
-  building(142, 12, 11, 13, 5.5, 0, { wall: 0x9a3a2a, roof: 0x4a3a32, beam: 0xe0d0b0 });
+  building(106, 12, 10, 8, 4, 0, { wall: 0xe8dcc0, roof: 0x7a4a2a, chimney: true, wealth: 'poor' });
+  building(142, 12, 11, 13, 5.5, 0, { wall: 0x9a3a2a, roof: 0x4a3a32, type: 'barn', wealth: 'poor' });
   for (const f of FIELDS_LOCAL) {
     const [x0, z0, x1, z1] = f;
     fence(x0 - 1, z0 - 1, x1 + 1, z0 - 1); fence(x0 - 1, z1 + 1, x1 + 1, z1 + 1);
@@ -486,7 +453,7 @@ function buildLake() {
   // dock
   for (let i = 0; i < 9; i++) { const z = 124 + i * 1.6; box(-3, 0.45, z, 3, 0.18, 1.4, 0x8a6a48); }
   for (const z of [124, 130, 136]) for (const dx of [-1.4, 1.4]) box(-3 + dx, -0.6, z, 0.3, 2.4, 0.3, 0x5a3e26);
-  building(-22, 110, 6, 6, 3.2, Math.PI / 2, { roof: 0x5a6a4a, wall: 0xc8b898 });
+  building(-22, 110, 6.5, 6.5, 3.2, Math.PI / 2, { roof: 0x5a6a4a, wall: 0xc8b898, wealth: 'poor' });
   box(-14, heightAt(-14, 117) + 0.4, 117, 1.6, 0.8, 1, 0x7a5a3a); // bench
   for (const [x, z] of [[-8, 112], [-6, 113]]) crate(x, z, 0.8, 0x6a5a40);
   // fishing nets rack
@@ -727,21 +694,8 @@ function stall(lx, lz, ang, awning) {
 }
 function cityHouse(lx, lz, w, d, h, rot, o = {}) {
   const [x, z] = o.world ? [lx, lz] : cp(lx, lz);
-  const walls = [0xe8dcc0, 0xd8c8a8, 0xc8b898, 0xe0d0b8, 0xd0c4b0, 0xb8a890];
-  const roofs = [SLATE, 0x6a3a2a, 0x4a5a6a, 0x7a4a2a, 0x3a4a5a];
-  const i = Math.abs(Math.round(lx * 7 + lz * 3));
-  const y0 = building(x, z, w, d, h, rot, { wall: o.wall ?? walls[i % walls.length], roof: o.roof ?? roofs[i % roofs.length], chimney: o.chimney ?? (i % 3 !== 0), roofH: o.roofH, ridgeX: o.ridgeX, smoke: o.smoke });
-  // upper storey window row and flower boxes for the two-storey look
-  const f = frame(x, z, rot);
-  for (const wx of [-w / 4, w / 4]) {
-    const [px, pz] = f(wx, d / 2 + 0.05); glow(px, y0 + h * 0.38, pz, 0.9, 0.8, 0.2, 0xffd27a);
-    const [bx2, bz2] = f(wx, d / 2 + 0.3); box(bx2, y0 + h * 0.38 - 0.55, bz2, 1.1, 0.25, 0.35, 0x6a4a2a, rot);
-    const [fx, fz] = f(wx, d / 2 + 0.32); box(fx, y0 + h * 0.38 - 0.35, fz, 0.9, 0.2, 0.25, [0xd84a6a, 0xe8c040, 0xb06ad8][i % 3], rot);
-  }
-  if (o.sign) { const [sx, sz] = f(w / 2 - 0.4, d / 2 + 0.9); box(sx, y0 + 2.9, sz, 0.08, 0.08, 1.2, 0x333333, rot); const [tx, tz] = f(w / 2 - 0.4, d / 2 + 1.2); box(tx, y0 + 2.4, tz, 0.9, 0.8, 0.08, o.sign, rot); }
-  return y0;
-}
-function parkTree(x, z, s = 1) {
+  return house(x, z, w, d, h, rot, { ...o, wealth: o.wealth ?? 'middle', type: o.type ?? 'home' });
+}function parkTree(x, z, s = 1) {
   const y = heightAt(x, z);
   meshAdd(new THREE.CylinderGeometry(0.22 * s, 0.35 * s, 3 * s, 6), 0x5a3e26, x, y + 1.5 * s, z);
   const top = new THREE.Mesh(new THREE.IcosahedronGeometry(2.1 * s, 0), applyWind(lambert(0x5a9a3a, { flatShading: true }), 0.04, -2));
@@ -803,7 +757,7 @@ function buildCity() {
   // ---- Cathedral of the Dawn (east) ----
   {
     const [hx, hz] = cd('cathedral', 42, 0);
-    const y0 = building(hx, hz, 15, 22, 12, -Math.PI / 2, { wall: 0xece6d4, roof: SLATE, roofH: 8 });
+    const y0 = building(hx, hz, 15, 22, 12, -Math.PI / 2, { wall: 0xece6d4, upWall: 0xece6d4, roof: SLATE, roofH: 8, wealth: 'rich', solid: true, chimney: false });
     // buttresses + stained glass along both long sides
     for (let k = -2; k <= 2; k++) for (const s of [-1, 1]) {
       const [bx2, bz2] = cd('cathedral', 42 + k * 4.4, s * 7.9); box(bx2, y0 + 5, bz2, 1.0, 10, 1.4, 0xd8d0bc);
@@ -860,7 +814,7 @@ function buildCity() {
   // ---- The Copper Kettle (tavern, southeast) ----
   {
     const [tx, tz] = cd('tavern', 22, 26);
-    const y0 = cityHouse(...cdl('tavern', 22, 26), 9, 12, 7, -Math.PI / 2, { wall: 0xe0c898, roof: 0x7a3a1a, chimney: true, sign: 0xc87a3a });
+    const y0 = cityHouse(...cdl('tavern', 22, 26), 10, 12, 7, -Math.PI / 2, { wall: 0xe0c898, roof: 0x7a3a1a, chimney: true, smoke: true, sign: 0xc87a3a, type: 'inn' });
     for (const [lx, lz] of [[10, 22], [13, 26.5], [10, 29]]) {
       const [x, z] = cd('tavern', lx, lz), y = heightAt(x, z);
       box(x, y + 0.75, z, 1.6, 0.12, 1.6, 0x7a5a3a); box(x, y + 0.37, z, 0.25, 0.75, 0.25, 0x4a3222);
@@ -874,7 +828,7 @@ function buildCity() {
   }
   // ---- Barracks & training yard (southwest) ----
   {
-    cityHouse(...cdl('yard', -24, 36), 14, 7, 5, Math.PI, { wall: 0xb8b0a0, roof: SLATE, chimney: true });
+    cityHouse(...cdl('yard', -24, 36), 14, 7.5, 5, Math.PI, { wall: 0xb8b0a0, roof: SLATE, chimney: true, type: 'barracks' });
     const c = (lx, lz) => cd('yard', lx, lz);
     const [ax, az] = c(-28, 17), [bx2, bz2] = c(-8, 17), [cx2, cz2] = c(-8, 30), [dx, dz] = c(-28, 30);
     fence(ax, az, bx2, bz2, 0x6a4a2a); fence(dx, dz, cx2, cz2, 0x6a4a2a); fence(ax, az, dx, dz, 0x6a4a2a);
@@ -884,8 +838,8 @@ function buildCity() {
     for (const s of [-1, 1]) { const [px, pz] = c(-8.4, 24 + s * 3.4); bannerPole(px, pz, Math.PI / 2); }
   }
   // ---- shops on the main avenue ----
-  cityHouse(...cdl('avenue', -11, 34), 7, 6, 4.6, Math.PI / 2, { sign: 0x9aa4b0, chimney: true });   // weaponsmith (door east)
-  cityHouse(...cdl('avenue', 12, 36), 7, 6, 4.6, -Math.PI / 2, { sign: 0x8a5ac8 });                  // clothier (door west)
+  cityHouse(...cdl('avenue', -11, 34), 7.5, 7, 4.6, Math.PI / 2, { sign: 0x9aa4b0, chimney: true, type: 'shop' });   // weaponsmith (door east)
+  cityHouse(...cdl('avenue', 12, 36), 7.5, 7, 4.6, -Math.PI / 2, { sign: 0x8a5ac8, type: 'shop' });                  // clothier (door west)
   { const [ax, az] = cd('avenue', -7.4, 36.5), y = heightAt(ax, az); box(ax, y + 0.45, az, 1.2, 0.9, 0.6, 0x333333); }
   // ---- The Undercroft: old cellar arches, crates, a lantern ----
   {
@@ -1125,7 +1079,7 @@ function buildHarbour() {
       const d = 6, nx = -uz * sd, nz = ux * sd, lx = wa + ux * t + nx * (3.5 + d / 2), lz = wb + uz * t + nz * (3.5 + d / 2);
       if (harbourSD(lx, lz) < 3) continue;
       const [x, z] = cp(lx, lz);
-      building(x, z, 10.5, d, 5 + (t % 3), Math.atan2(-nx, -nz), { wall: [0x8a6a48, 0x7a5a3a, 0x9a7a58][Math.floor(t) % 3], roof: [0x5a4a3a, 0x6a4a32, 0x4a4a4a][Math.floor(t) % 3], plain: true, roofH: 1.9 });
+      building(x, z, 10.5, d, 5 + (t % 3), Math.atan2(-nx, -nz), { wall: [0x8a6a48, 0x7a5a3a, 0x9a7a58][Math.floor(t) % 3], roof: [0x5a4a3a, 0x6a4a32, 0x4a4a4a][Math.floor(t) % 3], roofH: 1.9, type: 'warehouse', wealth: 'poor' });
     }
   }
   // the island fort: a ring of wall with towers, and the lighthouse in the middle
@@ -1147,165 +1101,45 @@ function buildHarbour() {
   ship(-150, -80, 2.2, 1.1); ship(-95, 60, 0.4, 0.8); ship(-205, 80, 1.3, 1.05); ship(-300, -140, 2.6, 1.2); ship(-330, -40, 1.9, 1.1); ship(-240, -270, -2.2, 1.2);
 }
 
-// ---------------- the blocks: houses shoulder to shoulder around little yards ----------------
-const PLASTER = [0xe8dcc0, 0xd8c8a8, 0xc8b898, 0xe0d0b8, 0xd8b890, 0xc8d0c0, 0xb8c4d0, 0xe0c8b0];
-const ROOFS_LOW = [0x9a4a2a, 0x7a3a22, 0x6a4a32, 0x3e4f72, 0x4a5a6a, 0x5a6a4a, 0x8a5a2a];
-const ROOFS_UP = [0x2e3e60, 0x3e4f72, 0x2a3a4a, 0x4a3a5a, 0x5a2a2a];
-function rectCorners(x, z, w, d, rot) {
-  const c = Math.cos(rot), s = Math.sin(rot), out = [];
-  for (const [a, b] of [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]]) out.push([x + a * c + b * s, z - a * s + b * c]);
-  return out;
-}
-function rectsOverlap(A, B) {
-  for (const P of [A, B]) for (let i = 0; i < 4; i++) {
-    const [x1, z1] = P[i], [x2, z2] = P[(i + 1) % 4], nx = z2 - z1, nz = x1 - x2;
-    let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
-    for (const [x, z] of A) { const v = x * nx + z * nz; a0 = Math.min(a0, v); a1 = Math.max(a1, v); }
-    for (const [x, z] of B) { const v = x * nx + z * nz; b0 = Math.min(b0, v); b1 = Math.max(b1, v); }
-    if (a1 <= b0 || b1 <= a0) return false;
-  }
-  return true;
-}
-function townBuilding(lx, lz, w, d, h, rot, style, rnd, o = {}) {
-  const [x, z] = cp(lx, lz), up = levelOf(lx, lz) === 'up';
-  const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
-  if (style === 'manor') {
-    building(x, z, w, d, h, rot, { wall: pick([0xc8c0b0, 0xb8b0a0, 0xd0c8b8, 0xa8a090]), roof: pick(ROOFS_UP), chimney: true, smoke: rnd() < 0.25, plain: true, roofH: Math.min(w, d) * 0.45 });
-    return;
-  }
-  if (style === 'warehouse') {
-    building(x, z, w, d, h, rot, { wall: pick([0x8a6a48, 0x7a5a3a, 0x9a7a58]), roof: pick([0x5a4a3a, 0x6a4a32, 0x4a4a4a]), plain: true, roofH: 1.9, ridgeX: rnd() < 0.5 });
-    return;
-  }
-  const y0 = cityHouse(x, z, w, d, h, rot, { wall: pick(PLASTER), roof: pick(up ? ROOFS_UP : ROOFS_LOW), chimney: rnd() < 0.6, smoke: rnd() < 0.2, sign: o.sign, world: true, ridgeX: rnd() < 0.3 });
-  // jettied upper storey: the top floor overhangs the street a little
-  if (rnd() < 0.7) {
-    const f = frame(x, z, rot), [cx, cz] = f(0, 0.2);
-    box(cx, y0 + h * 0.76, cz, w + 0.5, h * 0.48, d + 0.4, pick(PLASTER), rot);
-    box(cx, y0 + h * 0.52, cz, w + 0.7, 0.28, d + 0.6, 0x4a3222, rot);
-  }
-}
+// ---------------- the houses (planned in sim/cityplan.js), yards and gardens ----------------
 function buildBlocks() {
   const rnd = (() => { let sd = 4242; return () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; }; })();
-  const placed = [], grid = new Map(), cell = (x, z) => Math.floor(x / 20) + ',' + Math.floor(z / 20);
-  const near = (x, z) => { const out = []; const gi = Math.floor(x / 20), gj = Math.floor(z / 20); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const r of grid.get((gi + i) + ',' + (gj + j)) || []) out.push(r); return out; };
-  const resv = (x, z, pad) => RESERVED.some(o => Math.hypot(x - o.x, z - o.z) < o.r + pad);
-  const why = world.houseRejects = { wall: 0, water: 0, reserved: 0, street: 0, slope: 0, overlap: 0 };
-  const tryPlace = (cx, cz, w, d, rot) => {
-    const C4 = rectCorners(cx, cz, w, d, rot), pts = C4.concat([[cx, cz]]);
-    for (const [x, z] of pts) {
-      if (wallSD(x, z) > -4.5) { why.wall++; return false; }
-      if (harbourSD(x, z) < 2) { why.water++; return false; }
-      if (resv(x, z, 0.8)) { why.reserved++; return false; }
-      if (streetEdgeDist(x, z) < 0.25) { why.street++; return false; }
-    }
-    const hs = C4.map(([x, z]) => cityGround(x, z)); if (Math.max(...hs) - Math.min(...hs) > 1.1) { why.slope++; return false; }
-    for (const q of near(cx, cz)) if (rectsOverlap(C4, q)) { why.overlap++; return false; }
-    placed.push(C4); const k = cell(cx, cz); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(C4);
-    return true;
-  };
-  const edgeHW = (p, q) => { const st = STREET_SEGS.find(sg => segDist((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, sg.ax, sg.az, sg.bx, sg.bz) < 0.8); return st ? st.hw : 2.3; };
-  // smallest distance t along an edge (direction U from corner V, block inward normal n) at which a
-  // house spanning depths s0..s1 from the edge stays clear of the neighbouring street (direction Vadj)
-  const cornerT = (U, Vadj, nx, nz, hwAdj, s0, s1) => {
-    const a = U[0] * Vadj[1] - U[1] * Vadj[0], b = nx * Vadj[1] - nz * Vadj[0];
-    if (Math.abs(a) < 0.15) return 0.5;
-    const sg = Math.sign(a), need = hwAdj + 0.6;
-    return Math.max(0.5, (need - s0 * b * sg) / Math.abs(a), (need - s1 * b * sg) / Math.abs(a));
-  };
-  let houses = 0;
-  for (const b of BLOCKS) {
-    // merge very short edges (Voronoi cells have slivers) so the block shrinks cleanly
-    let P = b.poly.slice();
-    for (let guard = 0; guard < 20 && P.length > 3; guard++) {
-      let k = -1; for (let i = 0; i < P.length; i++) { const A = P[i], B = P[(i + 1) % P.length]; if (Math.hypot(B[0] - A[0], B[1] - A[1]) < 4.5) { k = i; break; } }
-      if (k < 0) break;
-      const A = P[k], B = P[(k + 1) % P.length]; P.splice(k, 1, [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2]); P.splice((k + 1) % (P.length), 1);
-    }
-    let n = P.length; if (n < 3) continue;
-    // the buildable area: the block shrunk by each bordering street's width (plus a kerb)
-    let lines = P.map((A, i) => {
-      const B = P[(i + 1) % n], L = Math.hypot(B[0] - A[0], B[1] - A[1]), ux = (B[0] - A[0]) / L, uz = (B[1] - A[1]) / L;
-      let nx = -uz, nz = ux; if ((b.x - A[0]) * nx + (b.z - A[1]) * nz < 0) { nx = -nx; nz = -nz; }
-      const off = edgeHW(A, B) + 0.45;
-      return { px: A[0] + nx * off, pz: A[1] + nz * off, ux, uz, nx, nz, src: i };
-    });
-    const meet = (l1, l2) => { const den = l1.ux * l2.uz - l1.uz * l2.ux; if (Math.abs(den) < 1e-6) return null; const t = ((l2.px - l1.px) * l2.uz - (l2.pz - l1.pz) * l2.ux) / den; return [l1.px + l1.ux * t, l1.pz + l1.uz * t]; };
-    // shrink; an edge that collapses (its two neighbours meet before it) simply drops out
-    let Q = null;
-    for (let guard = 0; guard < 8 && lines.length >= 3; guard++) {
-      Q = lines.map((l, i) => meet(lines[(i - 1 + lines.length) % lines.length], l));
-      if (Q.some(v => !v)) { Q = null; break; }
-      const bad = lines.findIndex((l, i) => { const A = Q[i], B = Q[(i + 1) % lines.length]; return (B[0] - A[0]) * l.ux + (B[1] - A[1]) * l.uz < 1; });
-      if (bad < 0) break;
-      lines = lines.filter((_, i) => i !== bad); Q = null;
-    }
-    if (!Q || lines.length < 3) { why.inverted = (why.inverted || 0) + 1; continue; }
-    n = lines.length;
-    why.blocks = (why.blocks || 0) + 1; why.edges = (why.edges || 0) + n;
-    const inr = Math.min(...lines.map((l, i) => (b.x - Q[i][0]) * l.nx + (b.z - Q[i][1]) * l.nz));
-    const pickStyle = (tx, tz) => {
-      const r = rnd(), water = harbourSD(tx, tz) < 26;
-      if (b.level === 'up' && r < 0.45) return { style: 'manor', w: 8 + rnd() * 4, d: 7.5 + rnd() * 2.5, h: 6 + rnd() * 2 };
-      if (b.level === 'low' && water && r < 0.5) return { style: 'warehouse', w: 9 + rnd() * 4, d: 7 + rnd() * 2, h: 5 + rnd() * 1.2 };
-      if (r > 0.6) return { style: 'town', w: 4.4 + rnd() * 1.6, d: 6.5 + rnd() * 2, h: 8 + rnd() * 3.4 }; // tall and narrow
-      return { style: 'town', w: 5.2 + rnd() * 2.4, d: 6 + rnd() * 2.2, h: 5 + rnd() * 1.8 };
-    };
-    const sign = (hw) => (hw >= 3.3 && rnd() < 0.3 ? [0xc87a3a, 0x8a5ac8, 0x9aa4b0, 0x3a8a5a][Math.floor(rnd() * 4)] : undefined);
-    // each corner gets one house, aligned with the street that leaves that corner
-    const cornerQ = Q.map(() => 6 + rnd() * 1.5);
-    for (let i = 0; i < n; i++) {
-      const l = lines[i], A = Q[i], B = Q[(i + 1) % n], L = Math.hypot(B[0] - A[0], B[1] - A[1]);
-      // how much of this street's end the next corner's house takes up
-      const ln = lines[(i + 1) % n], qn = Math.min(cornerQ[(i + 1) % n], Math.max(0, inr - 1.8));
-      let reserve = 0;
-      for (const [a, bb] of [[0, 0], [qn, 0], [0, qn], [qn, qn]]) reserve = Math.max(reserve, -((ln.ux * a + ln.nx * bb) * l.ux + (ln.uz * a + ln.nz * bb) * l.uz));
-      reserve += 0.3;
-      const rot = Math.atan2(-l.nx, -l.nz), hw = edgeHW(P[l.src], P[(l.src + 1) % P.length]); // doors face the street
-      const dmax = Math.max(0, inr - 1.8);
-      // a corner house first, tucked into the corner, then a terrace of houses along the street
-      let t = 0;
-      {
-        const q = Math.min(cornerQ[i], dmax), cx = A[0] + l.ux * q / 2 + l.nx * q / 2, cz = A[1] + l.uz * q / 2 + l.nz * q / 2;
-        if (q >= 4.6 && tryPlace(cx, cz, q, q, rot)) { townBuilding(cx, cz, q, q, 5.5 + rnd() * 3, rot, b.level === 'up' && rnd() < 0.4 ? 'manor' : 'town', rnd, { sign: sign(hw) }); houses++; t = q + 0.1; }
-        else t = 1;
+  const rects = [];
+  for (const h of HOUSES) {
+    const [x, z] = cp(h.x, h.z);
+    const sign = h.type === 'shop' ? [0xc87a3a, 0x8a5ac8, 0x9aa4b0, 0x3a8a5a][h.id % 4] : h.type === 'workshop' && h.id % 2 ? 0x6a6a6a : undefined;
+    house(x, z, h.w, h.d, h.h, h.rot, { wealth: h.wealth, type: h.type, seed: h.id * 7919 + 13, sign, smoke: rnd() < (h.wealth === 'poor' ? 0.35 : 0.2) });
+    rects.push(rectCorners(h.x, h.z, h.w, h.d, h.rot));
+    // the rich keep a garden behind the house: a hedge and a tree or two
+    if (h.wealth === 'rich') {
+      const c = Math.cos(h.rot), sn = Math.sin(h.rot), back = (lx, lz) => [h.x + lx * c + lz * sn, h.z - lx * sn + lz * c];
+      const [hx, hz] = back(0, -h.d / 2 - 4.5);
+      if (streetEdgeDist(hx, hz) > 2 && harbourSD(hx, hz) > 2 && wallSD(hx, hz) < -4) {
+        const [wx, wz] = cp(hx, hz); box(wx, heightAt(wx, wz) + 0.6, wz, h.w + 1, 1.2, 0.8, 0x3a6a2a, h.rot); addOBB(wx, wz, h.w / 2 + 0.5, 0.4, h.rot);
+        for (const s of [-1, 1]) { const [tx, tz] = cp(...back(s * h.w * 0.28, -h.d / 2 - 2.4)); if (streetEdgeDist(tx - CITY.x, tz - CITY.z) > 1.5) parkTree(tx, tz, 0.7 + rnd() * 0.3); }
       }
-      while (t < L - reserve - 4.2) {
-        const o = pickStyle(A[0] + l.ux * t, A[1] + l.uz * t);
-        let w = Math.min(o.w, L - reserve - t); const d = Math.min(o.d, dmax);
-        if (w < 4.2 || d < 4.6) { why.small = (why.small || 0) + 1; break; }
-        let ok = false;
-        for (let tries = 0; tries < 2 && !ok; tries++, w *= 0.75) {
-          if (w < 4.2) break;
-          const cx = A[0] + l.ux * (t + w / 2) + l.nx * d / 2, cz = A[1] + l.uz * (t + w / 2) + l.nz * d / 2;
-          if (tryPlace(cx, cz, w, d, rot)) { townBuilding(cx, cz, w, d, o.h, rot, o.style, rnd, { sign: sign(hw) }); houses++; ok = true; }
-        }
-        t += (ok ? w / 0.75 : 1.5) + (rnd() < 0.12 ? 1.6 : 0.05);
-      }
-    }
-    // a tree in the yard, when there's room
-    if (streetEdgeDist(b.x, b.z) > 6 && !near(b.x, b.z).some(q => q.some(([x, z]) => Math.hypot(x - b.x, z - b.z) < 3.2)) && !resv(b.x, b.z, 3) && harbourSD(b.x, b.z) > 4) {
-      const [x, z] = cp(b.x, b.z); parkTree(x, z, 0.65 + rnd() * 0.45);
-    }
-    // now and then a slim tower at a block corner
-    if (rnd() < 0.07) {
-      const [vx, vz] = P[Math.floor(rnd() * n)], tx = vx + (b.x - vx) * 0.22, tz = vz + (b.z - vz) * 0.22;
-      if (tryPlace(tx, tz, 5.4, 5.4, 0)) { const [x, z] = cp(tx, tz); roundTower(x, z, 2.6, 11 + rnd() * 5, rnd() < 0.5 ? SLATE : 0x8a3a22, { y: heightAt(x, z) }); }
     }
   }
-  // washing lines across narrow alleys with houses on both sides
+  const overlapsHouse = (x, z, r) => rects.some(R => { const cx = (R[0][0] + R[2][0]) / 2, cz = (R[0][1] + R[2][1]) / 2; return Math.hypot(cx - x, cz - z) < r + 8 && rectsOverlap(R, rectCorners(x, z, r * 2, r * 2, 0)); });
+  // trees in the yards, where there's room
+  for (const b of BLOCKS) {
+    if (streetEdgeDist(b.x, b.z) > 6 && !overlapsHouse(b.x, b.z, 2.2) && !RESERVED.some(o => Math.hypot(b.x - o.x, b.z - o.z) < o.r + 3) && harbourSD(b.x, b.z) > 4) {
+      const [x, z] = cp(b.x, b.z); parkTree(x, z, 0.7 + rnd() * 0.5);
+    }
+  }
+  // washing lines across streets with houses facing each other
   let lines = 0;
   for (const sg of STREET_SEGS) {
-    if (sg.hw > 2.5 || lines > 60 || rnd() > 0.35) continue;
+    if (sg.hw > 3 || lines > 40 || rnd() > 0.5) continue;
     const mx = (sg.ax + sg.bx) / 2, mz = (sg.az + sg.bz) / 2, L = Math.hypot(sg.bx - sg.ax, sg.bz - sg.az), ux = (sg.bx - sg.ax) / L, uz = (sg.bz - sg.az) / L;
-    const hasHouse = (s) => near(mx - uz * s * (sg.hw + 3), mz + ux * s * (sg.hw + 3)).some(q => Math.hypot(q[0][0] - mx, q[0][1] - mz) < sg.hw + 9);
-    if (!hasHouse(1) || !hasHouse(-1)) continue;
+    const facing = (s) => HOUSES.some(h => Math.hypot(h.door[0] - (mx - uz * s * (sg.hw + 2)), h.door[1] - (mz + ux * s * (sg.hw + 2))) < 6);
+    if (!facing(1) || !facing(-1)) continue;
     const [x, z] = cp(mx, mz), y = heightAt(x, z) + 5.2, ang = Math.atan2(-uz, ux);
-    box(x, y, z, 0.06, 0.06, sg.hw * 2 + 1.5, 0xd8d0c0, Math.atan2(ux, uz) + Math.PI / 2);
+    box(x, y, z, 0.06, 0.06, sg.hw * 2 + 3, 0xd8d0c0, Math.atan2(ux, uz) + Math.PI / 2);
     for (let k = -1; k <= 1; k++) { const [cx, cz] = cp(mx - uz * k * 1.1, mz + ux * k * 1.1); box(cx, y - 0.45, cz, 0.7, 0.85, 0.05, [0xd84a4a, 0xf0f0e8, 0x4a7ad8, 0xe8c040][(k + lines + 4) % 4], ang); }
     lines++;
   }
-  world.cityHouses = houses;
+  world.cityHouses = HOUSES.length;
 }
 function drawCityOnMap(ctx, s, X, Z) {
   const L = (lx, lz) => [X(CITY.x + lx), Z(CITY.z + lz)];
@@ -1362,17 +1196,27 @@ function buildOccluders() {
       const k = i + ',' + j; if (!occGrid.has(k)) occGrid.set(k, []); occGrid.get(k).push(a);
     }
   }
+  // the houses (their walls are thin, and their upper storeys are separate meshes): one box each,
+  // ignored while the player is inside that house
+  for (const r of HOUSE_RECS) {
+    const c = Math.abs(r.c), s = Math.abs(r.s), shrink = (c > 0.2 && s > 0.2) ? 0.75 : 1;
+    const hx = (r.hw * c + r.hd * s) * shrink, hz = (r.hw * s + r.hd * c) * shrink;
+    const a = { x0: r.x - hx, x1: r.x + hx, y0: r.y, y1: r.top, z0: r.z - hz, z1: r.z + hz, house: r };
+    for (let i = Math.floor(a.x0 / OCC_CELL); i <= Math.floor(a.x1 / OCC_CELL); i++) for (let j = Math.floor(a.z0 / OCC_CELL); j <= Math.floor(a.z1 / OCC_CELL); j++) {
+      const k = i + ',' + j; if (!occGrid.has(k)) occGrid.set(k, []); occGrid.get(k).push(a);
+    }
+  }
 }
 /** Fraction (0..1) along the segment from -> to where it first hits terrain or a large solid box. */
 export function cameraBlock(from, to) {
   let best = 1;
   const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
-  const seen = new Set();
+  const seen = new Set(), home = houseAt(from.x, from.z);
   const i0 = Math.floor(Math.min(from.x, to.x) / OCC_CELL), i1 = Math.floor(Math.max(from.x, to.x) / OCC_CELL);
   const j0 = Math.floor(Math.min(from.z, to.z) / OCC_CELL), j1 = Math.floor(Math.max(from.z, to.z) / OCC_CELL);
   for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
     for (const a of occGrid.get(i + ',' + j) || []) {
-      if (seen.has(a)) continue; seen.add(a);
+      if (seen.has(a) || (a.house && a.house === home)) continue; seen.add(a);
       // slab test
       let t0 = 0, t1 = best;
       for (const [o, d, lo, hi] of [[from.x, dx, a.x0, a.x1], [from.y, dy, a.y0, a.y1], [from.z, dz, a.z0, a.z1]]) {
@@ -1457,7 +1301,7 @@ function buildWilds() {
   }
   // Sunmeadow: a windmill on a rise, haystacks and a cart
   {
-    const [x, z] = SUNMILL, y = building(x, z, 7, 7, 7, 0.3, { wall: 0xe8dcc0, roof: 0x7a4a2a, roofH: 5 });
+    const [x, z] = SUNMILL, y = building(x, z, 7.5, 7.5, 7, 0.3, { wall: 0xe8dcc0, roof: 0x7a4a2a, roofH: 5, type: 'mill', chimney: false, wealth: 'poor' });
     const f = frame(x, z, 0.3), [hx, hz] = f(0, 3.9);
     for (let k = 0; k < 4; k++) box(hx, y + 9, hz, 0.5, 11, 0.12, 0xd8ccb0, 0.3, 0, k * Math.PI / 4 + 0.3);
     box(hx, y + 9, hz, 0.9, 0.9, 0.6, 0x5a3e26, 0.3);
@@ -1511,6 +1355,11 @@ function buildWilds() {
 
 export function buildWorld(sc, { headless = false } = {}) {
   scene = sc;
+  boxMat = texturize(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'atlas', 'local');
+  initHouses({
+    box, glow, glass, addOBB, addCircle, heightAt, frame, staticMesh, boxGeo: BOXGEO, boxMat, OFF,
+    smoke: smokeSources, lights: lightSpots, footprints: FOOTPRINTS, get scene() { return scene; },
+  });
   // terrain
   const geo = new THREE.PlaneGeometry(SIZE_X, SIZE_Z, NX, NZ);
   geo.rotateX(-Math.PI / 2); geo.translate(CX, 0, CZ);
@@ -1563,9 +1412,8 @@ export function buildWorld(sc, { headless = false } = {}) {
   flushStatic();
 
   // flush the instanced boxes, one instanced mesh per 128-yard tile so whole tiles out of view are skipped
-  const col = new THREE.Color(), BOXGEO = new THREE.BoxGeometry(1, 1, 1);
+  const col = new THREE.Color();
   const tiled = (list) => { const t = new Map(); for (const b of list) { const k = Math.floor(b[0] / 128) + ',' + Math.floor(b[2] / 128); if (!t.has(k)) t.set(k, []); t.get(k).push(b); } return t.values(); };
-  const boxMat = texturize(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'atlas', 'local');
   for (const part of tiled(BOXLIST)) {
     const bm = new THREE.InstancedMesh(BOXGEO, boxMat, part.length);
     part.forEach((b, i) => {
@@ -1579,12 +1427,20 @@ export function buildWorld(sc, { headless = false } = {}) {
   for (const part of tiled(EMISSIVE)) {
     const em = new THREE.InstancedMesh(BOXGEO, emMat, part.length);
     part.forEach((b, i) => {
-      _q.identity(); _p.set(b[0], b[1], b[2]); _s.set(b[3], b[4], b[5]);
+      _e.set(0, b[7] || 0, 0); _q.setFromEuler(_e); _p.set(b[0], b[1], b[2]); _s.set(b[3], b[4], b[5]);
       _m.compose(_p, _q, _s); em.setMatrixAt(i, _m); em.setColorAt(i, col.setHex(b[6]));
     });
     em.computeBoundingSphere(); scene.add(em);
   }
   world.emissive = emMat;
+  // window panes, which glow only at night
+  const glassMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.1, 0.12, 0.16) });
+  for (const part of tiled(GLASS)) {
+    const gm = new THREE.InstancedMesh(BOXGEO, glassMat, part.length);
+    part.forEach((b, i) => { _e.set(0, b[6], 0); _q.setFromEuler(_e); _p.set(b[0], b[1], b[2]); _s.set(b[3], b[4], b[5]); _m.compose(_p, _q, _s); gm.setMatrixAt(i, _m); });
+    gm.computeBoundingSphere(); scene.add(gm);
+  }
+  world.glass = glassMat;
   buildOccluders();
   world.flames = flames;
   if (headless) return;

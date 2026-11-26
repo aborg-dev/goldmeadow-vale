@@ -143,15 +143,15 @@ function generate() {
   // seeds in pairs along the main roads
   for (const line of MAIN) for (let i = 0; i < line.length - 1; i++) {
     const [ax, az] = line[i], [bx, bz] = line[i + 1], L = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / L, uz = (bz - az) / L;
-    for (let t = 12; t < L; t += 26) for (const s of [-1, 1]) {
-      const x = ax + ux * t - uz * s * 14, z = az + uz * t + ux * s * 14;
-      if (okSeed(x, z) && farFrom(x, z, 18)) seeds.push([x, z]);
+    for (let t = 14; t < L; t += 32) for (const s of [-1, 1]) {
+      const x = ax + ux * t - uz * s * 17, z = az + uz * t + ux * s * 17;
+      if (okSeed(x, z) && farFrom(x, z, 22)) seeds.push([x, z]);
     }
   }
   // then everywhere else, at least ~20 yards apart
   for (let k = 0; k < 9000; k++) {
     const x = (rnd() * 2 - 1) * 195, z = (rnd() * 2 - 1) * 195;
-    if (okSeed(x, z) && farFrom(x, z, 26)) seeds.push([x, z]);
+    if (okSeed(x, z) && farFrom(x, z, 37)) seeds.push([x, z]);
   }
   // ghosts: just outside the walls (a street forms along the inside of the wall) ...
   for (let i = 0, j = WALL.length - 1; i < WALL.length; j = i++) {
@@ -370,3 +370,128 @@ export const DECKS = (() => {
   }
   return out;
 })();
+
+// ---------------- houses ----------------
+/**
+ * Who lives where: Crownhill is rich, the market terrace and the main streets are for merchants and
+ * craftsfolk, Lowtown, the harbour and the Old Quarter are poor.
+ */
+export function wealthAt(lx, lz) {
+  const lvl = levelOf(lx, lz);
+  if (lvl === 'up') return 'rich';
+  if (lvl === 'mid') return 'middle';
+  const onMain = STREET_SEGS.some(s => s.hw >= 3.3 && segDist(lx, lz, s.ax, s.az, s.bx, s.bz) < 16);
+  return onMain && waterSD(lx, lz) > 30 ? 'middle' : 'poor';
+}
+export function rectCorners(x, z, w, d, rot) {
+  const c = Math.cos(rot), s = Math.sin(rot), out = [];
+  for (const [a, b] of [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]]) out.push([x + a * c + b * s, z - a * s + b * c]);
+  return out;
+}
+export function rectsOverlap(A, B) {
+  for (const P of [A, B]) for (let i = 0; i < 4; i++) {
+    const [x1, z1] = P[i], [x2, z2] = P[(i + 1) % 4], nx = z2 - z1, nz = x1 - x2;
+    let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
+    for (const [x, z] of A) { const v = x * nx + z * nz; a0 = Math.min(a0, v); a1 = Math.max(a1, v); }
+    for (const [x, z] of B) { const v = x * nx + z * nz; b0 = Math.min(b0, v); b1 = Math.max(b1, v); }
+    if (a1 <= b0 || b1 <= a0) return false;
+  }
+  return true;
+}
+const SIZES = {
+  rich: () => ({ w: 13 + R() * 3, d: 11 + R() * 2, h: 7.6 + R() * 1, gap: 4 + R() * 3 }),
+  middle: () => ({ w: 11 + R() * 2, d: 9.5 + R() * 1.5, h: 6.9 + R() * 0.8, gap: 0.8 + R() * 1.4 }),
+  poor: () => ({ w: 9 + R() * 1.6, d: 8 + R() * 1.2, h: 5.9 + R() * 0.6, gap: 1.6 + R() * 2.6 }),
+};
+let R = rngOf(4242);
+/**
+ * Every house in Valcrest: around the edges of each block, facing the street, sized by the wealth of
+ * the quarter. Each one records its door, the street spot in front of it (and that street's two
+ * corners), so townsfolk can walk home.
+ */
+function genHouses() {
+  R = rngOf(4242);
+  const out = [], grid = new Map();
+  const near = (x, z) => { const o = []; const gi = Math.floor(x / 20), gj = Math.floor(z / 20); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const r of grid.get((gi + i) + ',' + (gj + j)) || []) o.push(r); return o; };
+  const resv = (x, z, pad) => RESERVED.some(o => Math.hypot(x - o.x, z - o.z) < o.r + pad);
+  const fits = (cx, cz, w, d, rot) => {
+    const C4 = rectCorners(cx, cz, w, d, rot);
+    for (const [x, z] of C4.concat([[cx, cz]])) if (wallSD(x, z) > -4.5 || waterSD(x, z) < 2 || resv(x, z, 0.8) || streetEdgeDist(x, z) < 0.25) return null;
+    const hs = C4.map(([x, z]) => cityGround(x, z)); if (Math.max(...hs) - Math.min(...hs) > 1.1) return null;
+    for (const q of near(cx, cz)) if (rectsOverlap(C4, q)) return null;
+    return C4;
+  };
+  const keep = (C4, cx, cz) => { const k = Math.floor(cx / 20) + ',' + Math.floor(cz / 20); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(C4); };
+  const edgeHW = (p, q) => { const st = STREET_SEGS.find(sg => segDist((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, sg.ax, sg.az, sg.bx, sg.bz) < 0.8); return st ? st.hw : 2.3; };
+  const typeOf = (wealth, lx, lz, hwe) => {
+    const r = R(), water = waterSD(lx, lz) < 30;
+    if (wealth === 'rich') return 'manor';
+    if (wealth === 'middle') return r < (hwe >= 3.3 ? 0.55 : 0.3) ? 'shop' : r < 0.78 ? 'home' : 'workshop';
+    return water && r < 0.4 ? 'warehouse' : r < 0.85 ? 'home' : 'workshop';
+  };
+  const add = (cx, cz, w, d, h, rot, wealth, type, hwe, nx, nz) => {
+    // the door is in the middle of the front wall (facing -n, the street); outside it, the street
+    const ox = -nx, oz = -nz, sp = [cx + ox * (d / 2 + 0.45 + hwe), cz + oz * (d / 2 + 0.45 + hwe)];
+    const seg = STREET_SEGS.slice().sort((a, b) => segDist(sp[0], sp[1], a.ax, a.az, a.bx, a.bz) - segDist(sp[0], sp[1], b.ax, b.az, b.bx, b.bz))[0];
+    out.push({
+      id: out.length, x: cx, z: cz, w, d, h, rot, wealth, type,
+      door: [cx + ox * (d / 2 + 1.1), cz + oz * (d / 2 + 1.1)], entry: [cx + ox * (d / 2 - 1.4), cz + oz * (d / 2 - 1.4)], centre: [cx, cz],
+      spots: [[cx + Math.cos(rot) * w * 0.15, cz - Math.sin(rot) * w * 0.15], [cx - Math.cos(rot) * w * 0.15, cz + Math.sin(rot) * w * 0.15]],
+      street: { x: sp[0], z: sp[1], a: seg && seg.a, b: seg && seg.b },
+    });
+  };
+  for (const b of BLOCKS) {
+    // merge very short edges (Voronoi cells have slivers) so the block shrinks cleanly
+    let P = b.poly.slice();
+    for (let guard = 0; guard < 20 && P.length > 3; guard++) {
+      let k = -1; for (let i = 0; i < P.length; i++) { const A = P[i], B = P[(i + 1) % P.length]; if (Math.hypot(B[0] - A[0], B[1] - A[1]) < 4.5) { k = i; break; } }
+      if (k < 0) break;
+      const A = P[k], B = P[(k + 1) % P.length]; P.splice(k, 1, [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2]); P.splice((k + 1) % (P.length), 1);
+    }
+    if (P.length < 3) continue;
+    // the buildable area: the block shrunk by each bordering street's width (plus a kerb)
+    let lines = P.map((A, i) => {
+      const B = P[(i + 1) % P.length], L = Math.hypot(B[0] - A[0], B[1] - A[1]), ux = (B[0] - A[0]) / L, uz = (B[1] - A[1]) / L;
+      let nx = -uz, nz = ux; if ((b.x - A[0]) * nx + (b.z - A[1]) * nz < 0) { nx = -nx; nz = -nz; }
+      const hwe = edgeHW(A, B), off = hwe + 0.45;
+      return { px: A[0] + nx * off, pz: A[1] + nz * off, ux, uz, nx, nz, hwe };
+    });
+    const meet = (l1, l2) => { const den = l1.ux * l2.uz - l1.uz * l2.ux; if (Math.abs(den) < 1e-6) return null; const t = ((l2.px - l1.px) * l2.uz - (l2.pz - l1.pz) * l2.ux) / den; return [l1.px + l1.ux * t, l1.pz + l1.uz * t]; };
+    let Q = null;
+    for (let guard = 0; guard < 8 && lines.length >= 3; guard++) {
+      Q = lines.map((l, i) => meet(lines[(i - 1 + lines.length) % lines.length], l));
+      if (Q.some(v => !v)) { Q = null; break; }
+      const bad = lines.findIndex((l, i) => { const A = Q[i], B = Q[(i + 1) % lines.length]; return (B[0] - A[0]) * l.ux + (B[1] - A[1]) * l.uz < 1; });
+      if (bad < 0) break;
+      lines = lines.filter((_, i) => i !== bad); Q = null;
+    }
+    if (!Q || lines.length < 3) continue;
+    const n = lines.length, inr = Math.min(...lines.map((l, i) => (b.x - Q[i][0]) * l.nx + (b.z - Q[i][1]) * l.nz));
+    for (let i = 0; i < n; i++) {
+      const l = lines[i], A = Q[i], B = Q[(i + 1) % n], L = Math.hypot(B[0] - A[0], B[1] - A[1]);
+      const rot = Math.atan2(-l.nx, -l.nz), dmax = inr - 2.2;
+      // leave room at this edge's end for the next edge's houses (their depth cuts across the corner)
+      const ln = lines[(i + 1) % n], wealth0 = wealthAt(B[0], B[1]), dn = Math.min(SIZES[wealth0]().d, dmax);
+      const reserve = Math.max(0, -((ln.nx * dn) * l.ux + (ln.nz * dn) * l.uz)) + 0.4;
+      let t = 0.4 + R() * 1.5;
+      while (t < L - reserve - 8) {
+        const wealth = wealthAt(A[0] + l.ux * t, A[1] + l.uz * t), sz = SIZES[wealth]();
+        const water = waterSD(A[0] + l.ux * t, A[1] + l.uz * t) < 30;
+        let w = sz.w, d = Math.min(sz.d, dmax);
+        const type = typeOf(wealth, A[0] + l.ux * t, A[1] + l.uz * t, l.hwe);
+        if (type === 'warehouse') { w = 12 + R() * 2.5; d = Math.min(8.5 + R() * 1.5, dmax); }
+        w = Math.min(w, L - reserve - t);
+        if (w < (wealth === 'poor' ? 8.5 : 10) || d < (wealth === 'poor' ? 7.5 : 8.5)) { t += 2; continue; }
+        const cx = A[0] + l.ux * (t + w / 2) + l.nx * d / 2, cz = A[1] + l.uz * (t + w / 2) + l.nz * d / 2;
+        const stx = cx - l.nx * (d / 2 + 0.45 + l.hwe), stz = cz - l.nz * (d / 2 + 0.45 + l.hwe); // the street outside its door
+        const C4 = waterSD(stx, stz) > 2.5 && streetEdgeDist(stx, stz) < 0.5 ? fits(cx, cz, w, d, rot) : null;
+        if (C4) { keep(C4, cx, cz); add(cx, cz, w, d, wealth === 'rich' ? sz.h : type === 'warehouse' ? 5.6 : sz.h, rot, wealth, type, l.hwe, l.nx, l.nz); t += w + sz.gap; }
+        else t += 2;
+        void water;
+      }
+    }
+  }
+  return out;
+}
+/** Valcrest's houses (city-local): position, size, rotation, wealth, type, door and street. */
+export const HOUSES = genHouses();

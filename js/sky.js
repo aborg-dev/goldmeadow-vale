@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { world } from './world.js';
 import { sfx } from './audio.js';
 
-export const DAY_LENGTH = 1200; // seconds for a full day
+import { G, DAY_LENGTH } from './sim/game.js';
+export { DAY_LENGTH };
 const C = (h) => new THREE.Color(h);
 // palettes keyed by sun elevation
 const KEYS = [
@@ -28,7 +29,7 @@ const lightPool = [];
 
 export function initSky(scene, renderer, sun, hemi) {
   sunLight = sun; hemiLight = hemi; rendererRef = renderer;
-  try { const t = parseFloat(sessionStorage.getItem('goldmeadow_time')); if (t >= 0 && t < 1) env.time = t; } catch (e) { /* ignore */ }
+  try { const t = parseFloat(sessionStorage.getItem('goldmeadow_time')); if (t >= 0 && t < 1) G.dayTime = t; } catch (e) { /* ignore */ }
   skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: {
@@ -88,7 +89,7 @@ export function initSky(scene, renderer, sun, hemi) {
   for (let i = 0; i < 5; i++) { const L = new THREE.PointLight(0xffb060, 0, 16, 1.7); scene.add(L); lightPool.push(L); }
 }
 
-export function setTimeOfDay(t) { env.time = ((t % 1) + 1) % 1; }
+export function setTimeOfDay(t) { G.dayTime = ((t % 1) + 1) % 1; env.time = G.dayTime; }
 export function setWeather(cloud, rainAmt) { weather.tCloud = cloud; weather.tRain = rainAmt; weather.next = 300; }
 export function timeLabel() {
   const mins = Math.floor(env.time * 24 * 60), hh = Math.floor(mins / 60), mm = mins % 60;
@@ -107,7 +108,7 @@ const P = {};
 let lightTimer = 0;
 
 export function updateSky(dt, camera, focus, t) {
-  env.time = (env.time + dt / DAY_LENGTH) % 1;
+  env.time = G.dayTime; // the simulation keeps the clock (townsfolk follow it); the sky just shows it
   try { if (Math.random() < 0.01) sessionStorage.setItem('goldmeadow_time', String(env.time)); } catch (e) { /* ignore */ }
   // sun crosses from east (+x) to west, tilted south
   const th = (env.time - 0.25) * Math.PI * 2;
@@ -180,6 +181,7 @@ export function updateSky(dt, camera, focus, t) {
   }
   flash = Math.max(0, flash - dt * 4);
   // emissive windows/lamps glow brighter at night
+  if (world.glass) { const n = env.night * env.night; world.glass.color.setRGB(0.1 + n * 2.1, 0.12 + n * 1.35, 0.16 + n * 0.45); }
   if (world.emissive) { const k = 1 + env.night * 1.4 + env.cloud * 0.3; world.emissive.color.setRGB(1.7 * k * 0.8, 1.55 * k * 0.8, 1.3 * k * 0.8); }
   // night light pool
   lightTimer -= dt;

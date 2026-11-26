@@ -1,6 +1,6 @@
 // Bootstrap: renderer, scene, camera, input, main loop, character creation.
 import * as THREE from 'three';
-import { buildWorld, animateWorld, heightAt, setGrassEnabled, world, LAKE, regionAt, cameraBlock } from './world.js';
+import { buildWorld, animateWorld, heightAt, setGrassEnabled, world, LAKE, regionAt, cameraBlock, houseAt, setInside } from './world.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -259,13 +259,18 @@ function updateCamera(dt, playerTurning, moving, freeLook) {
   }
   cam.dist += (cam.targetDist - cam.dist) * Math.min(1, dt * 10);
   camTarget.set(p.pos.x, p.pos.y + 1.9, p.pos.z);
-  const cp = Math.cos(cam.pitch);
-  const dirX = -Math.sin(cam.yaw) * cp, dirZ = -Math.cos(cam.yaw) * cp, dirY = Math.sin(cam.pitch);
+  // indoors: the house's upper floor and roof hide, and the camera closes in and looks down into the room
+  const home = houseAt(p.pos.x, p.pos.z);
+  setInside(home);
+  cam.inK = (cam.inK || 0) + ((home ? 1 : 0) - (cam.inK || 0)) * Math.min(1, dt * 5);
+  const pitch = cam.pitch + (Math.max(cam.pitch, 1.12) - cam.pitch) * cam.inK, wantDist = cam.dist + (Math.max(7.5, Math.min(cam.dist, 10)) - cam.dist) * cam.inK;
+  const cp = Math.cos(pitch);
+  const dirX = -Math.sin(cam.yaw) * cp, dirZ = -Math.cos(cam.yaw) * cp, dirY = Math.sin(pitch);
   // pull the camera in front of walls and hills between it and the player (snap in, ease back out)
-  _camWant.set(camTarget.x + dirX * cam.dist, camTarget.y + dirY * cam.dist, camTarget.z + dirZ * cam.dist);
-  const free = Math.max(1.2, cameraBlock(camTarget, _camWant) * cam.dist - 0.35);
-  cam.clip = free < (cam.clip ?? cam.dist) ? free : (cam.clip ?? cam.dist) + (free - (cam.clip ?? cam.dist)) * Math.min(1, dt * 4);
-  const dist = Math.min(cam.dist, cam.clip);
+  _camWant.set(camTarget.x + dirX * wantDist, camTarget.y + dirY * wantDist, camTarget.z + dirZ * wantDist);
+  const free = Math.max(1.2, cameraBlock(camTarget, _camWant) * wantDist - 0.35);
+  cam.clip = free < (cam.clip ?? wantDist) ? free : (cam.clip ?? wantDist) + (free - (cam.clip ?? wantDist)) * Math.min(1, dt * 4);
+  const dist = Math.min(wantDist, cam.clip);
   let x = camTarget.x + dirX * dist;
   let z = camTarget.z + dirZ * dist;
   let y = camTarget.y + dirY * dist;
@@ -373,6 +378,7 @@ function frame(now) {
   animateWorld(now / 1000, started ? G.player.pos : camera.position, skyEnv);
   updateFx(dt, now / 1000, camera.position);
   if (!started) {
+    G.dayTime = (G.dayTime + dt / 1200) % 1; // the title screen's sky keeps turning
     previewT += dt * 0.05;
     camera.position.set(Math.cos(previewT) * 60, 32, Math.sin(previewT) * 60 + 5);
     camera.lookAt(0, 4, 0);

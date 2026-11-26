@@ -3,7 +3,7 @@
 // (The purely decorative life of the city, pigeons, fountain, bells and fireworks, is in js/view-city.js.)
 import * as THREE from 'three';
 import { CITY, cp, cd, DISTRICTS, LANDMARKS, CITY_LINES as LINES, GUARD_GREET } from './data.js';
-import { STREETS, wallSD } from './cityplan.js';
+import { STREETS, wallSD, HOUSES } from './cityplan.js';
 import { heightAt } from './terrain.js';
 import { G, addUnit, dist2d, turnTo } from './game.js';
 import { emit } from './events.js';
@@ -100,12 +100,61 @@ function addPerson(kind, at, o = {}) {
 }
 const nodeKeys = Object.keys(N).filter(k => !STREETS.noWander.includes(k));
 
+// ---------------- homes and the daily round ----------------
+// Every townsperson has a home that suits their station (nobles on Crownhill, traders over their own
+// shop or workshop, everyone else in Lowtown). By day they work or walk the streets, in the evening
+// some go to the Copper Kettle, and at night everyone goes home.
+const HW = HOUSES.map(h => ({ ...h, wdoor: cp(...h.door), wentry: cp(...h.entry), wspots: [h.centre, ...h.spots].map(q => cp(...q)), wstreet: cp(h.street.x, h.street.z), residents: 0 }));
+const CAP = { rich: 2, middle: 3, poor: 4 };
+function assignHome(c) {
+  const ok = (h, ws) => ws.includes(h.wealth) && h.type !== 'warehouse' && h.residents < CAP[h.wealth];
+  let cands;
+  if (c.sub === 'noble') cands = HW.filter(h => ok(h, ['rich']));
+  else if (c.sub === 'trader') cands = HW.filter(h => ok(h, ['middle']) && (h.type === 'shop' || h.type === 'workshop') && !h.residents);
+  if (!cands || !cands.length) cands = HW.filter(h => ok(h, c.role === 'kid' ? ['poor', 'middle'] : ['poor', 'middle']));
+  if (!cands.length) return;
+  const h = pick(cands); h.residents++;
+  c.house = h.id;
+  if (h.type === 'shop' || h.type === 'workshop') c.workHouse = h.id; // they live over their work
+}
+const isNight = (t) => t >= 0.875 || t < 0.265, isEvening = (t) => t >= 0.76 && t < 0.875;
+function wantedMode(c) {
+  if (c.house == null) return 'street';
+  const t = G.dayTime;
+  if (isNight(t)) return 'home';
+  if (isEvening(t) && c.tavernGoer) return 'tavern';
+  if (c.workHouse != null && G.t > (c.breakUntil || 0)) return 'work';
+  return 'street';
+}
+const nearerNode = (h, x, z) => [h.street.a, h.street.b].filter(k => W[k]).sort((a, b) => Math.hypot(W[a].x - x, W[a].z - z) - Math.hypot(W[b].x - x, W[b].z - z))[0] || nearestNode(h.wstreet[0], h.wstreet[1]);
+function tripTo(c, mode) {
+  const pts = [];
+  let start;
+  if (c.inHouse != null) { const h = HW[c.inHouse]; pts.push(h.wentry, h.wdoor, h.wstreet); start = nearerNode(h, h.wstreet[0], h.wstreet[1]); }
+  else start = nearestNode(c.pos.x, c.pos.z);
+  let end, tail = [];
+  if (mode === 'home' || mode === 'work') {
+    const h = HW[mode === 'home' ? c.house : c.workHouse];
+    end = nearerNode(h, W[start].x, W[start].z);
+    tail = [h.wstreet, h.wdoor, h.wentry, pick(h.wspots)];
+    c.target = h.id;
+  } else if (mode === 'tavern') { end = 'TAV'; tail = [[W.TAV.x + rand(-2.5, 2.5), W.TAV.z + rand(-2.5, 2.5)]]; }
+  else if (mode === 'bard') { end = 'TAV'; tail = [[c.anchor.x, c.anchor.z]]; }
+  else end = pick(nodeKeys);
+  const route = (start && end ? path(start, end) : []).map(k => [W[k].x, W[k].z]);
+  c.plan = pts.concat(route, tail); c.mode = mode; c.inHouse = null; c.goal = null; c.node = end; c.sitting = false; c.wait = 0;
+}
+function arrive(c) {
+  if (c.mode === 'home' || c.mode === 'work') { c.inHouse = c.target; c.sitting = c.mode === 'home' && Math.random() < 0.7; c.idleUntil = G.t + rand(20, 50); }
+  if (c.mode === 'work') c.workUntil = G.t + rand(90, 220);
+}
+
 export function spawnCity() {
   if (initialized) return;
   initialized = true;
   G.citizens = citizens;
   // citizens wandering the streets
-  for (let i = 0; i < 60; i++) { const k = pick(nodeKeys); addPerson('citizen', { x: W[k].x + rand(-2, 2), z: W[k].z + rand(-2, 2) }, { node: k }); }
+  for (let i = 0; i < 60; i++) { const k = pick(nodeKeys); const c = addPerson('citizen', { x: W[k].x + rand(-2, 2), z: W[k].z + rand(-2, 2) }, { node: k }); assignHome(c); c.tavernGoer = Math.random() < 0.3; c.mode = 'street'; }
   // guards: two at the gate, two at the keep, one on the avenue, patrols on the plaza, the avenue and the ring road
   for (const [d, lx, lz, yaw] of [['gate', -3.6, 56, 0], ['gate', 3.6, 56, 0], ['keep', -4.5, -30, 0], ['keep', 4.5, -30, 0], ['avenue', 4, 30, -Math.PI / 2], ['cathedral', 24, -5, -Math.PI / 2], ['spire', -27, -5, Math.PI / 2]]) {
     const [x, z] = cd(d, lx, lz); const g = addPerson('guard', { x, z }, { anchor: { x, z, yaw } }); g.yaw = yaw;
@@ -119,9 +168,9 @@ export function spawnCity() {
   }
   // children chasing each other around the fountain
   const [px, pz] = cd('plaza', 0, 0);
-  for (let i = 0; i < 4; i++) { const a = i * 1.6; const c = addPerson('kid', { x: px + Math.cos(a) * 7, z: pz + Math.sin(a) * 7 }); c.tagAng = a; c.tagSp = rand(0.5, 0.8) * (i % 2 ? 1 : -1); c.tagR = rand(6.2, 8); c.tagC = [px, pz]; }
+  for (let i = 0; i < 4; i++) { const a = i * 1.6; const c = addPerson('kid', { x: px + Math.cos(a) * 7, z: pz + Math.sin(a) * 7 }); c.tagAng = a; c.tagSp = rand(0.5, 0.8) * (i % 2 ? 1 : -1); c.tagR = rand(6.2, 8); c.tagC = [px, pz]; assignHome(c); c.mode = 'street'; c.node = nearestNode(c.pos.x, c.pos.z); }
   // a bard playing on the tavern patio
-  { const [x, z] = cd('tavern', 12.5, 22.5); const b = addPerson('bard', { x, z }, { anchor: { x, z, yaw: -Math.PI / 2 } }); b.yaw = -Math.PI / 2; G.bard = b; }
+  { const [x, z] = cd('tavern', 12.5, 22.5); const b = addPerson('bard', { x, z }, { anchor: { x, z, yaw: -Math.PI / 2 } }); b.yaw = -Math.PI / 2; G.bard = b; assignHome(b); b.mode = 'bard'; }
 }
 
 function say(c, text) {
@@ -150,21 +199,36 @@ function walkTo(c, x, z, dt, sp) {
 function updatePerson(c, dt, near) {
   c.speed = 0;
   const p = G.player;
+  // the daily round: every few seconds, check whether it's time to be somewhere else
+  if (c.role !== 'guard' && c.house != null && G.t > (c.nextCheck || 0)) {
+    c.nextCheck = G.t + rand(3, 8);
+    let want = wantedMode(c);
+    if (c.role === 'bard' && want === 'street') want = 'bard';
+    if (want === 'work' && c.mode === 'work' && c.inHouse != null && G.t > c.workUntil) { c.breakUntil = G.t + rand(40, 90); want = 'street'; } // a break from work
+    if (want !== c.mode && !(c.plan && c.plan.length)) tripTo(c, want);
+  }
   if (c.talkUntil > G.t || (G.npcOpen === c)) {
     c.yaw = turnTo(c.yaw, Math.atan2(p.pos.x - c.pos.x, p.pos.z - c.pos.z), dt * 5);
+  } else if (c.plan && c.plan.length) {
+    const [x, z] = c.plan[0];
+    if (walkTo(c, x, z, dt, c.role === 'kid' ? 4.5 : 2.5)) { c.plan.shift(); if (!c.plan.length) arrive(c); }
+  } else if (c.inHouse != null) {
+    // at home or at work: now and then get up and stand somewhere else in the room
+    if (G.t > (c.idleUntil || 0)) { c.idleUntil = G.t + rand(25, 60); const h = HW[c.inHouse]; c.plan = [pick(h.wspots)]; c.sitting = false; }
   } else if (c.role === 'kid') {
     c.tagAng += c.tagSp * dt * (1 + 0.3 * Math.sin(G.t * 0.7 + c.tagR));
     const tx = c.tagC[0] + Math.cos(c.tagAng) * c.tagR, tz = c.tagC[1] + Math.sin(c.tagAng) * c.tagR;
     const dx = tx - c.pos.x, dz = tz - c.pos.z, d = Math.hypot(dx, dz);
     if (d > 0.05) { c.pos.x += dx / d * Math.min(d, 6 * dt); c.pos.z += dz / d * Math.min(d, 6 * dt); c.yaw = turnTo(c.yaw, Math.atan2(dx, dz), dt * 10); c.speed = d / dt > 1 ? 5.5 : 0; }
     if (Math.random() < dt * 0.05) c.tagSp *= -1;
-  } else if (c.anchor) {
+  } else if (c.anchor && c.mode !== 'home') {
     walkTo(c, c.anchor.x, c.anchor.z, dt, 2.2) && (c.yaw = turnTo(c.yaw, c.anchor.yaw, dt * 3));
   } else if (c.wait > 0) {
     c.wait -= dt;
   } else {
     if (!c.goal) {
-      const opts = c.loop ? null : adj[c.node].filter(k => k !== 'GO' && k !== 'UC' && k !== 'OQ2' && (k !== c.prevNode || adj[c.node].length === 1));
+      if (!adj[c.node]) c.node = nearestNode(c.pos.x, c.pos.z);
+      const opts = c.loop ? null : adj[c.node].filter(k => !STREETS.noWander.includes(k) && (k !== c.prevNode || adj[c.node].length === 1));
       const next = c.loop ? c.loop[(++c.loopI) % c.loop.length] : pick(opts.length ? opts : adj[c.node]);
       c.prevNode = c.node; c.node = next;
       const off = c.role === 'guard' ? 0.6 : 2.2;
@@ -178,6 +242,7 @@ function updatePerson(c, dt, near) {
   }
   c.pos.y = heightAt(c.pos.x, c.pos.z);
   c.moveSpeed = c.speed;
+  c.sat = c.sitting && !c.speed;
   if (near) {
     // chatter
     if (G.t > c.sayAt) {
