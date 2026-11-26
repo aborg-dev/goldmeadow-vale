@@ -108,6 +108,19 @@ function build() {
       }
     }
   });
+  // herringbone brick: 2:1 bricks laid in a zig-zag, with mortar lines
+  T.herring = canvasTex([64, 64], (px, get, w, h) => {
+    const S = 4, shade = new Map();
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const a = Math.floor(x / S), b = Math.floor(y / S), k = (((a - b) % 4) + 4) % 4;
+      let x0, y0;
+      if (k === 0) { x0 = a * S; y0 = b * S; } else if (k === 1) { x0 = (a - 1) * S; y0 = b * S; } else if (k === 2) { x0 = a * S; y0 = (b - 1) * S; } else { x0 = a * S; y0 = b * S; }
+      const id = x0 * 131 + y0 * 7 + k;
+      if (!shade.has(id)) shade.set(id, 128 + (rnd() - 0.5) * 40);
+      const edge = x === x0 || y === y0;
+      px(x, y, edge ? 70 : shade.get(id) + (rnd() - 0.5) * 12 + (y === y0 + 1 ? 8 : 0));
+    }
+  });
   // fabric / skin: a subtle weave
   T.fabric = canvasTex([32, 32], (px, get, w, h) => {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px(x, y, 128 + ((x + y) % 2 ? 6 : -6) + (rnd() - 0.5) * 16);
@@ -116,9 +129,9 @@ function build() {
 
 // ---------------- material injection ----------------
 const shared = { tex: null };
-const KIND = { ground: 0, rock: 1, planks: 2, bricks: 3, plaster: 4, shingle: 5, bark: 6, leaves: 7, fabric: 8, atlas: 9, cobble: 10 };
-const SCALE = { cobble: 0.42, ground: 0.55, rock: 0.35, planks: 0.5, bricks: 0.42, plaster: 0.4, shingle: 0.6, bark: 0.9, leaves: 0.6, fabric: 1.6, atlas: 0.5 };
-const STRENGTH = { cobble: 1.55, ground: 1.5, rock: 1.4, planks: 1.25, bricks: 1.25, plaster: 0.9, shingle: 1.35, bark: 1.4, leaves: 1.6, fabric: 0.55, atlas: 1.2 };
+const KIND = { ground: 0, rock: 1, planks: 2, bricks: 3, plaster: 4, shingle: 5, bark: 6, leaves: 7, fabric: 8, atlas: 9, cobble: 10, herring: 11 };
+const SCALE = { herring: 0.5, cobble: 0.42, ground: 0.55, rock: 0.35, planks: 0.5, bricks: 0.42, plaster: 0.4, shingle: 0.6, bark: 0.9, leaves: 0.6, fabric: 1.6, atlas: 0.5 };
+const STRENGTH = { herring: 1.3, cobble: 1.55, ground: 1.5, rock: 1.4, planks: 1.25, bricks: 1.25, plaster: 0.9, shingle: 1.35, bark: 1.4, leaves: 1.6, fabric: 0.55, atlas: 1.2 };
 
 const GLSL_TRI = `
 vec3 triSample(sampler2D t, vec3 p, vec3 n, float sc) {

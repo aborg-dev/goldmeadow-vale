@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { CITY, cp, cd, cdl, ZONES, zp, DISTRICTS } from './sim/data.js';
 import {
-  WALL, GATE, wallSD, waterSD as harbourSD, seaSD, toWater, BAY, BRIDGE, RAMPS, STREETS, LEVEL, UPPER, MIDDLE, levelOf, RESERVED, STREET_SEGS, BLOCKS, PIERS, DECKS, HOUSES, rectCorners, rectsOverlap, streetEdgeDist, cityGround, segDist,
+  WALL, GATE, wallSD, waterSD as harbourSD, seaSD, toWater, BAY, BRIDGE, RAMPS, STREETS, LEVEL, UPPER, MIDDLE, levelOf, RESERVED, STREET_SEGS, BLOCKS, PIERS, DECKS, HOUSES, rectCorners, rectsOverlap, wealthAt, streetEdgeDist, cityGround, segDist,
 } from './sim/cityplan.js';
 import {
   X0, Z0, SIZE_X, SIZE_Z, CX, CZ, NX, NZ, ROW, STEP, heights, LAKE, QUARRY, WATER_Y, WILDS, hash, fbm, smooth, dist, inField, FIELDS, ROADS, isWater, boxes, boxesNear, roadDist,
@@ -139,18 +139,16 @@ function terrainColor(x, z, h, out) {
   return out;
 }
 
-const CC = { cobble: C(0x55504a), cobble2: C(0x4a4640), earth: C(0x54493a), garden: C(0x46652e), upper: C(0x66625a), plaza: C(0x9a9284), under: C(0x45423c) };
+const CC = { cobble: C(0x55504a), cobble2: C(0x4a4640), earth: C(0x5a4c3a), garden: C(0x4e6436), upper: C(0x66625a), plaza: C(0x9a9284), under: C(0x45423c) };
 /** Ground colour inside Valcrest (the streets themselves are paved strips drawn on top). */
 function cityColor(lx, lz, out) {
   const k = smooth(8, -3, wallSD(lx, lz));
   if (k <= 0) return;
   const c = new THREE.Color();
-  c.copy(((Math.floor(lx / 2.6) + Math.floor(lz / 2.6)) & 1) ? CC.cobble : CC.cobble2);
-  const lvl = levelOf(lx, lz);
-  if (lvl === 'up') c.lerp(CC.upper, 0.3);
-  // the middles of blocks are yards and little gardens
-  const sd = streetEdgeDist(lx, lz);
-  if (sd > 6) c.lerp(fbm(lx * 0.2, lz * 0.2) > 0.5 ? CC.garden : CC.earth, smooth(6, 9, sd) * 0.8);
+  // trodden earth, with grass where feet don't go: more of it in the yards, and on Crownhill
+  const lvl = levelOf(lx, lz), sd = streetEdgeDist(lx, lz);
+  const g = fbm(lx * 0.15, lz * 0.15) + smooth(4, 12, sd) * 0.25 + (lvl === 'up' ? 0.2 : lvl === 'mid' ? 0.08 : 0);
+  c.copy(CC.earth).lerp(CC.garden, smooth(0.38, 0.75, g) * 0.85);
   const [px, pz] = DISTRICTS.plaza;
   if (Math.hypot(lx - px, lz - pz) < 31) c.copy(CC.plaza);
   const [ux, uz] = DISTRICTS.undercroft; if (Math.hypot(lx - ux, lz - uz) < 10.5) c.copy(CC.under);
@@ -929,41 +927,95 @@ function buildCityWall() {
   box(gx0, wy + 11.2, gz0 + 2.75, 3, 1.2, 0.1, 0xd8b44a);
 }
 
-// ---------------- paved streets: real strips on the ground, so they read clearly ----------------
+// ---------------- paved streets ----------------
+// One surface for all of Valcrest's streets and the plaza, traced from the street plan's distance field
+// (marching squares on a fine grid), so junctions, bends and the plaza flow into each other with no
+// seams. A raised stone curb runs along every edge, and a walkway of herringbone brick lies between the
+// curb and the house fronts: pale flagstone on Crownhill, red brick in the middle town, worn brick in Lowtown.
+const CURB = 0.34, WALK = 2.4, LIFT = { road: 0.05, curb: 0.24, walk: 0.2 };
 function buildStreets() {
-  const pos = [], col = [], c = new THREE.Color();
-  const tone = (hw) => (hw >= 3.3 ? 0xd0bf9c : hw >= 2.9 ? 0xbcb4a2 : 0xb4a68c);
-  const vtx = (lx, lz, lift = 0.08) => { const [x, z] = cp(lx, lz); return [x, heightAt(x, z) + lift, z]; };
-  const tri = (a, b, d, hex, j) => {
-    // always face up: if the winding points down, swap two corners
-    const ny = (b[2] - a[2]) * (d[0] - a[0]) - (b[0] - a[0]) * (d[2] - a[2]);
-    if (ny < 0) [b, d] = [d, b];
-    for (const v of [a, b, d]) { pos.push(...v); c.setHex(hex).multiplyScalar(0.9 + hash(Math.floor(v[0] * 0.7) + j, Math.floor(v[2] * 0.7)) * 0.2); col.push(c.r, c.g, c.b); } };
-  for (const sg of STREET_SEGS) {
-    if (sg.bridge) continue;
-    const L = Math.hypot(sg.bx - sg.ax, sg.bz - sg.az), ux = (sg.bx - sg.ax) / L, uz = (sg.bz - sg.az) / L, nx = -uz, nz = ux, n = Math.max(1, Math.ceil(L / 2));
-    const hex = tone(sg.hw);
-    for (let k = 0; k < n; k++) {
-      const t0 = k / n * L, t1 = (k + 1) / n * L;
-      const p = (t, s) => vtx(sg.ax + ux * t + nx * s * sg.hw, sg.az + uz * t + nz * s * sg.hw);
-      const a = p(t0, -1), b = p(t0, 1), d = p(t1, -1), e = p(t1, 1);
-      tri(a, d, b, hex, k); tri(b, d, e, hex, k);
-      // darker gutter stones along both edges
-      const g = (t, s, w) => vtx(sg.ax + ux * t + nx * s * w, sg.az + uz * t + nz * s * w, 0.09);
-      for (const s of [-1, 1]) { const a2 = g(t0, s, sg.hw - 0.35), b2 = g(t0, s, sg.hw), d2 = g(t1, s, sg.hw - 0.35), e2 = g(t1, s, sg.hw); tri(a2, d2, b2, 0x5a544a, 1); tri(b2, d2, e2, 0x5a544a, 1); }
-    }
+  const STEP = 0.8, X0 = -275, Z0 = -230, NXg = Math.ceil(510 / STEP), NZg = Math.ceil(450 / STEP);
+  const [px0, pz0] = DISTRICTS.plaza;
+  // house footprints, for keeping the walkway outside them
+  const hg = new Map();
+  for (const h of HOUSES) for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const kk = (Math.floor(h.x / 16) + a) + ',' + (Math.floor(h.z / 16) + b); if (!hg.has(kk)) hg.set(kk, []); hg.get(kk).push(h); }
+  const houseDist = (x, z) => { let d = 9; for (const h of hg.get(Math.floor(x / 16) + ',' + Math.floor(z / 16)) || []) { const dx = x - h.x, dz = z - h.z, c = Math.cos(h.rot), sn = Math.sin(h.rot); const lx = dx * c - dz * sn, lz = dx * sn + dz * c; d = Math.min(d, Math.max(Math.abs(lx) - h.w / 2, Math.abs(lz) - h.d / 2)); } return d; };
+  // the fields, sampled once at every grid point: r < 0 on the road, and the walkway's own field
+  const R = new Float32Array((NXg + 1) * (NZg + 1)), Wk = new Float32Array(R.length);
+  for (let j = 0; j <= NZg; j++) for (let i = 0; i <= NXg; i++) {
+    const lx = X0 + i * STEP, lz = Z0 + j * STEP, k = j * (NXg + 1) + i;
+    const inside = wallSD(lx, lz) < -0.6, wet = harbourSD(lx, lz) < 0.6;
+    let r = Math.min(streetEdgeDist(lx, lz), Math.hypot(lx - px0, lz - pz0) - 30);
+    if (!inside || wet) r = Math.max(r, 0.5);
+    R[k] = r;
+    Wk[k] = (!inside || wet) ? 1 : Math.max(r - WALK, CURB - r, 0.1 - houseDist(lx, lz));
   }
-  // round junctions where streets meet, and the plaza's paving
-  const junction = new Map();
-  for (const sg of STREET_SEGS) for (const [k, x, z] of [[sg.a, sg.ax, sg.az], [sg.b, sg.bx, sg.bz]]) junction.set(k, { x, z, r: Math.max(junction.get(k)?.r || 0, sg.hw) });
-  const disc = (x, z, r, hex, seg, lift) => { const ctr = vtx(x, z, lift); for (let i = 0; i < seg; i++) { const a0 = i / seg * Math.PI * 2, a1 = (i + 1) / seg * Math.PI * 2; tri(ctr, vtx(x + Math.cos(a1) * r, z + Math.sin(a1) * r, lift), vtx(x + Math.cos(a0) * r, z + Math.sin(a0) * r, lift), hex, i); } };
-  for (const [, j] of junction) disc(j.x, j.z, j.r, tone(j.r), 10, 0.085);
-  const [px, pz] = DISTRICTS.plaza;
-  for (let r = 30; r > 2; r -= 4) disc(px, pz, r, r % 8 === 2 ? 0xb8ac94 : 0xa89c86, 40, 0.07 + (30 - r) * 0.001);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals();
-  const mat = texturize(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 'cobble');
-  const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true; scene.add(mesh);
+  const rich = new Map(); // the walkway's colour by part of town (coarse grid; wealthAt is slow)
+  const walkTone = (lx, lz) => { const key = Math.floor(lx / 8) + ',' + Math.floor(lz / 8); if (!rich.has(key)) rich.set(key, wealthAt(lx, lz)); return rich.get(key); };
+  const WALKCOL = { rich: 0xb8b0a2, middle: 0xa8603e, poor: 0x8a6a4e };
+  const mk = () => ({ pos: [], col: [] });
+  const road = mk(), curb = mk(), walk = mk();
+  const c = new THREE.Color();
+  const put = (m, lx, lz, lift, hex, vary = 0.16) => {
+    const [x, z] = cp(lx, lz);
+    m.pos.push(x, heightAt(x, z) + lift, z);
+    c.setHex(hex).multiplyScalar(1 - vary / 2 + hash(Math.floor(lx * 0.6), Math.floor(lz * 0.6)) * vary); m.col.push(c.r, c.g, c.b);
+  };
+  const tri = (m, pts, lift, colOf) => { // fan, always facing up
+    for (let t = 1; t < pts.length - 1; t++) {
+      let a = pts[0], b = pts[t], d = pts[t + 1];
+      const ny = (b[1] - a[1]) * (d[0] - a[0]) - (b[0] - a[0]) * (d[1] - a[1]);
+      if (ny < 0) [b, d] = [d, b];
+      for (const v of [a, b, d]) put(m, v[0], v[1], lift, colOf(v[0], v[1]));
+    }
+  };
+  const face = (m, a, b, lo, hi, hex) => { // a vertical strip along a boundary segment
+    const [ax, az] = cp(a[0], a[1]), [bx, bz] = cp(b[0], b[1]), ya = heightAt(ax, az), yb = heightAt(bx, bz);
+    const v = [[ax, ya + lo, az], [bx, yb + lo, bz], [bx, yb + hi, bz], [ax, ya + hi, az]];
+    for (const q of [[0, 1, 2], [0, 2, 3], [0, 2, 1], [0, 3, 2]]) for (const n of q) { m.pos.push(...v[n]); c.setHex(hex); m.col.push(c.r, c.g, c.b); }
+  };
+  // marching squares: the part of each cell where f(corner) < level, with its boundary segments
+  const march = (F, level, each) => {
+    for (let j = 0; j < NZg; j++) for (let i = 0; i < NXg; i++) {
+      const ks = [j * (NXg + 1) + i, j * (NXg + 1) + i + 1, (j + 1) * (NXg + 1) + i + 1, (j + 1) * (NXg + 1) + i];
+      const v = ks.map(k => F[k] - level);
+      if (v[0] >= 0 && v[1] >= 0 && v[2] >= 0 && v[3] >= 0) continue;
+      const P = [[X0 + i * STEP, Z0 + j * STEP], [X0 + (i + 1) * STEP, Z0 + j * STEP], [X0 + (i + 1) * STEP, Z0 + (j + 1) * STEP], [X0 + i * STEP, Z0 + (j + 1) * STEP]];
+      const poly = [], cross = [];
+      for (let e = 0; e < 4; e++) {
+        const a = e, b = (e + 1) % 4;
+        if (v[a] < 0) poly.push(P[a]);
+        if ((v[a] < 0) !== (v[b] < 0)) { const t = v[a] / (v[a] - v[b]), q = [P[a][0] + (P[b][0] - P[a][0]) * t, P[a][1] + (P[b][1] - P[a][1]) * t]; q.x = 1; poly.push(q); }
+      }
+      const edges = []; for (let n = 0; n < poly.length; n++) { const a = poly[n], b = poly[(n + 1) % poly.length]; if (a.x && b.x) edges.push([a, b]); }
+      each(poly, edges, v.every(x => x < 0));
+    }
+  };
+  const [ux, uz] = DISTRICTS.undercroft;
+  const roadCol = (lx, lz) => {
+    const dp = Math.hypot(lx - px0, lz - pz0);
+    if (dp < 30) return Math.floor(dp / 3.5) % 3 === 0 ? 0xc8b498 : 0xaa9478; // rings of paler stone round the fountain
+    if (Math.hypot(lx - ux, lz - uz) < 10.5) return 0x6a645a;
+    return 0xb49a74;
+  };
+  // the road; gutter stones darken it just inside the curb
+  march(R, 0, (poly) => tri(road, poly, LIFT.road, (lx, lz) => { const r = streetEdgeDist(lx, lz); return r > -0.6 && Math.hypot(lx - px0, lz - pz0) > 30 ? 0x857256 : roadCol(lx, lz); }));
+  // the curb: a band just outside the road (0 < r < CURB), with its face down to the road
+  const RC = R.map(r => Math.max(r - CURB, -r)); // < 0 where 0 < r < CURB
+  march(RC, 0, (poly) => tri(curb, poly, LIFT.curb, () => 0xcdc5b4));
+  march(R, 0, (poly, edges) => { for (const [a, b] of edges) face(curb, a, b, LIFT.road - 0.02, LIFT.curb, 0x8a8274); });
+  // the walkway, and its little drop to the ground at the outer edge
+  march(Wk, 0, (poly, edges) => {
+    tri(walk, poly, LIFT.walk, (lx, lz) => WALKCOL[walkTone(lx, lz)]);
+    for (const [a, b] of edges) { const r = streetEdgeDist((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); if (r > CURB + 0.3) face(walk, a, b, -0.05, LIFT.walk, 0x6a5a48); }
+  });
+  for (const [m, kind] of [[road, 'cobble'], [curb, 'rock'], [walk, 'herring']]) {
+    if (!m.pos.length) continue;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(m.pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(m.col, 3)); geo.computeVertexNormals();
+    const mat = texturize(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), kind);
+    const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true; scene.add(mesh);
+  }
 }
 
 // ---------------- the roads between places: worn cobbles, wider on the great west road ----------------
