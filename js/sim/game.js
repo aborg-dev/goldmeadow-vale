@@ -14,6 +14,8 @@ import { heightAt, surfaceAt, collide, isWater, WATER_Y, LAKE } from './terrain.
 import { emit } from './events.js';
 import { spawnBots, updateBots, botDied, botKill, onPlayerLevel, onPlayerDeath } from './bots.js';
 import { updateWorldEvents } from './worldevents.js';
+import { initActor, updateActor, pressLight, releaseLight, pressHeavy, setBlock, pressDodge, useSkill, SKILLS, applyKnock, updateShots, runCombatTimers, staggered } from './combat.js';
+import { mobCombat, initAI, runAITimers } from './mobai.js';
 
 export const SAVE_KEY = 'goldmeadow_save_v1';
 
@@ -97,7 +99,7 @@ export function baseUnit(o) {
 }
 
 export function hasAura(u, key) { return u.auras.some(a => a[key]); }
-function slowFactor(u) { let f = 1; for (const a of u.auras) if (a.slow) f = Math.min(f, a.slow); return f; }
+export function slowFactor(u) { let f = 1; for (const a of u.auras) if (a.slow) f = Math.min(f, a.slow); return f; }
 
 export function applyAura(u, a) {
   const old = u.auras.findIndex(x => x.id === a.id && (!a.src || x.src === a.src));
@@ -106,7 +108,7 @@ export function applyAura(u, a) {
   u.auras.push(a);
   if (u === G.player) recalcStats();
 }
-function removeAura(u, pred) {
+export function removeAura(u, pred) {
   const before = u.auras.length;
   u.auras = u.auras.filter(a => !pred(a));
   if (before !== u.auras.length && u === G.player) recalcStats();
@@ -129,7 +131,7 @@ export function tickAuras(u) {
   if (changed && u === G.player) recalcStats();
 }
 
-function heal(u, amt, quiet) {
+export function heal(u, amt, quiet) {
   const before = u.hp;
   u.hp = Math.min(u.maxHp, u.hp + amt);
   if (!quiet && u.hp > before) emit('float', u, '+' + Math.round(u.hp - before), 'heal');
@@ -150,6 +152,7 @@ export function createPlayer(save) {
   if (!save.money) p.money = save.money ?? 0;
   G.player = p;
   recalcStats();
+  initActor(p);
   p.hp = save.hp ?? p.maxHp; p.res = save.res ?? (cls === 'mage' ? p.maxRes : 0);
   const pos = save.pos || START_POS;
   p.pos.set(pos[0], heightAt(pos[0], pos[1]), pos[1]);
@@ -164,7 +167,7 @@ function playerLook(p) {
   const C = CLASSES[p.cls];
   const e = p.equip, mc = { ...C.model };
   const look = {
-    skin: mc.skin, hair: mc.hair, shirt: mc.shirt, pants: mc.pants, weapon: mc.weapon,
+    skin: mc.skin, hair: mc.hair, shirt: mc.shirt, pants: mc.pants, weapon: mc.weapon, shield: p.cls === 'warrior' ? 0x6a4a2a : undefined,
   };
   // equipment tints the model
   const it = (s) => e[s] && ITEMS[e[s]];
@@ -213,19 +216,20 @@ export function recalcStats() {
   const oldMax = p.maxHp;
   p.stats = s; p.maxHp = s.maxHp;
   if (oldMax && p.hp > p.maxHp) p.hp = p.maxHp;
-  p.maxRes = p.cls === 'mage' ? Math.floor(s.int * 10 + L * 12) : 100;
+  p.maxRes = p.cls === 'mage' ? Math.floor(s.int * 10 + L * 12) : 80 + 4 * L; // the warrior's bar is stamina
   if (p.res > p.maxRes) p.res = p.maxRes;
+  p.maxStam = 80 + 4 * p.level; if (p.stam == null || p.stam > p.maxStam) p.stam = p.maxStam;
 }
 
-function weaponDamage(p) {
+export function weaponDamage(p) {
   const [mn, mx, sp] = p.stats.wpn;
   return rand(mn, mx) + p.stats.ap / 14 * sp;
 }
 
 export function costOf(id, p = G.player) {
   const ab = ABILITIES[id], L = p.level;
-  if (ab.cost === 'fb') return 22 + L * 3;
-  if (ab.cost === 'fs') return 20 + L * 3;
+  if (ab.cost === 'fb') return Math.round(7 + 1.5 * L); // a quick bolt (a charged one costs up to twice as much)
+  if (ab.cost === 'fs') return 10 + Math.round(2.5 * L);
   if (ab.cost === 'pyro') return 90 + L * 5;
   return ab.cost || 0;
 }
@@ -241,6 +245,7 @@ function facingDiff(u, t) {
 export function isHostile(u) { return u && u.kind === 'mob'; }
 
 export function setTarget(u) {
+  if (u) G.targetUntil = G.t + 6; // the target frame holds a while, then clears (see updatePlayer)
   if (G.target === u) return;
   G.target = u;
   if (!u || u.kind !== 'mob' || u.dead) G.player.autoAttack = false;
@@ -261,6 +266,7 @@ export function useAbility(id) {
   const ab = ABILITIES[id];
   if (!ab) return;
   if (p.level < ab.level) return err(`Requires level ${ab.level}`);
+  if (SKILLS[id]) return useSkill(p, id, p.aim); // action combat: aimed skills (sim/combat.js)
   if (p.cast) return err('Another action is in progress');
   if (G.t < p.gcdEnd) return err('Ability is not ready yet');
   if ((p.cds[id] || 0) > G.t) return err('Ability is not ready yet');
@@ -454,7 +460,6 @@ export function dealDamage(src, tgt, amount, o = {}) {
     }
     if (tgt.kind === 'mob') {
       engage(tgt, src);
-      if (tgt.cast && o.school !== 'physical' && Math.random() < 0.15) tgt.cast.end += 0.3; // pushback
     }
   }
   if (tgt.hp <= 0) killUnit(tgt, src);
@@ -462,6 +467,13 @@ export function dealDamage(src, tgt, amount, o = {}) {
 }
 
 function killUnit(u, killer) {
+  if (u.kind === 'mob' && u.type === 'risen' && !u.reassembled && Math.random() < 0.45) {
+    // a Barrow Risen falls apart... and pulls itself back together
+    u.reassembled = true; u.hp = Math.round(u.maxHp * 0.35);
+    u.staggerUntil = G.t + 2.5; if (u.ai) { u.ai.phase = 'stagger'; }
+    emit('float', u, 'Rises again!', 'crit'); emit('fx', 'pillar', { pos: u.pos.clone(), color: 0x9aff9a }); emit('stagger', u, 2.5);
+    return;
+  }
   u.hp = 0; u.dead = true; u.cast = null;
   emit('death', u, killer);
   if (u.kind === 'player') return playerDied();
@@ -547,7 +559,7 @@ export function releaseSpirit() {
 function mobStats(m) {
   const L = m.level, d = m.def;
   const elite = d.elite ? 1 : 0;
-  m.maxHp = Math.round((36 + L * 25) * (elite ? 3.2 : 1));
+  m.maxHp = Math.round((36 + L * 25) * 1.3 * (d.hpMul || 1) * (elite ? (d.boss ? 2.0 : 3.2) : 1)); // action combat: long enough for a few exchanges
   m.hp = m.maxHp;
   const spd = d.atkSpeed || 2.0;
   const mul = (elite ? 1.5 : 1) * spd / 2;
@@ -605,7 +617,7 @@ function respawnMob(m) {
   const [x, z] = findSpawnPoint(m.spawn);
   m.home.set(x, 0, z); m.pos.set(x, heightAt(x, z), z);
   m.level = randi(m.def.lv[0], m.def.lv[1]); mobStats(m);
-  m.dead = false; m.hidden = false; m.state = 'idle'; m.tapped = false; m.tapper = null; m.loot = null; m.auras = []; m.cast = null; m.target = null;
+  m.dead = false; m.hidden = false; m.state = 'idle'; m.tapped = false; m.tapper = null; m.loot = null; m.auras = []; m.cast = null; m.target = null; m.ai = null; m.staggerUntil = 0;
   if (G.target === m) setTarget(null);
 }
 
@@ -634,7 +646,7 @@ export function engage(m, src) {
 }
 
 export function startEvade(m) {
-  m.state = 'evade'; m.cast = null; m.target = null;
+  m.state = 'evade'; m.cast = null; m.target = null; m.ai = null; m.guarding = false;
   m.auras = m.auras.filter(a => !a.debuff);
 }
 
@@ -681,51 +693,8 @@ function updateMob(m, dt) {
     const tgt = m.target;
     if (!tgt || tgt.dead || dist2d(m.pos, m.home) > 60) { startEvade(m); }
     else {
-      const p = tgt, isPlayer = tgt === G.player, dp = dist2d(m.pos, tgt.pos);
-      const caster = m.def.caster;
-      const inMelee = dp <= 1.4 + m.radius + p.radius + 0.6;
-      if (m.cast) {
-        if (stunned) m.cast = null;
-        else if (G.t >= m.cast.end) {
-          const c = m.cast; m.cast = null;
-          projectile(m, p, caster.color, 0.3, () => dealDamage(m, p, rand(m.dmg[0], m.dmg[1]) * caster.dmg, { school: 'fire', ability: caster.name }));
-        }
-        faceTo(m, p, dt);
-      } else if (stunned) {
-        // nothing
-      } else if (caster && dp <= caster.range && !inMelee && (m.nextCast || 0) <= G.t) {
-        m.cast = { name: caster.name, start: G.t, end: G.t + caster.cast };
-        m.nextCast = G.t + caster.cast + rand(0.8, 1.6);
-      } else if (!inMelee && !(caster && dp <= caster.range - 2)) {
-        if (!rooted) {
-          const dx = p.pos.x - m.pos.x, dz = p.pos.z - m.pos.z, d = Math.hypot(dx, dz) || 1;
-          const s = 6.6 * slow * dt;
-          m.pos.x += dx / d * s; m.pos.z += dz / d * s; moveSpeed = 6.6 * slow;
-          m.yaw = turnTo(m.yaw, Math.atan2(dx, dz), dt * 10);
-        }
-      } else {
-        faceTo(m, p, dt);
-        if (inMelee && G.t >= m.nextSwing) {
-          m.nextSwing = G.t + m.atkSpeed;
-          m.attackStart = G.t;
-          if (Math.random() < 0.06) { if (isPlayer) emit('float', p, 'Miss', 'miss'); strike(m, p, 'miss'); }
-          else if (p.cls === 'warrior' && Math.random() < 0.05) { if (isPlayer) emit('float', p, 'Parry', 'miss'); strike(m, p, m.def.beast ? 'hit' : 'parry'); }
-          else { const big = m.def.elite && Math.random() < 0.25; dealDamage(m, p, rand(m.dmg[0], m.dmg[1]), { school: 'physical' }); strike(m, p, big ? 'crit' : 'hit'); }
-        }
-      }
-      // special abilities
-      const sp = m.def.special;
-      if (sp && !stunned && G.t >= m.specialAt && dp < 10) {
-        m.specialAt = G.t + sp.cd;
-        if (sp.radius) {
-          if (dp <= sp.radius) dealDamage(m, p, rand(m.dmg[0], m.dmg[1]) * sp.dmg, { school: 'physical', ability: sp.name });
-          ringEffect(m.pos, 0xcc9944, sp.radius, 0.6);
-          if (isPlayer || dist2d(m.pos, G.player.pos) < 40) { if (isPlayer || dist2d(m.pos, G.player.pos) < 18) emit('sound', 'thunder'); emit('chat', `${m.name} uses ${sp.name}!`, 'cmb-in'); }
-        } else if (sp.dot && inMelee) {
-          applyAura(p, { id: 'poison', name: sp.name, icon: 'poison:#6c3', debuff: true, dur: 9, tick: 3, dmg: rand(m.dmg[0], m.dmg[1]) * sp.dot / 3 * 1.0, src: m, school: 'nature' });
-          if (isPlayer) emit('chat', `${m.name} uses ${sp.name}!`, 'cmb-in');
-        }
-      }
+      const p = tgt, dp = dist2d(m.pos, tgt.pos);
+      moveSpeed = mobCombat(m, dt, tgt); // sim/mobai.js: moves, telegraphs, keeping distance
       // separation between combat mobs
       for (const o of G.mobs) {
         if (o === m || o.dead || o.state !== 'combat') continue;
@@ -744,6 +713,7 @@ function updateMob(m, dt) {
     if (d < 0.6) { m.state = 'idle'; m.hp = m.maxHp; m.tapped = false; m.tapper = null; m.wanderAt = G.t + rand(2, 5); }
     else { const s = Math.min(d, 10 * dt); m.pos.x += dx / d * s; m.pos.z += dz / d * s; m.yaw = turnTo(m.yaw, Math.atan2(dx, dz), dt * 10); moveSpeed = 10; }
   }
+  applyKnock(m, dt);
   // ground
   m.pos.y = heightAt(m.pos.x, m.pos.z);
   m.moveSpeed = moveSpeed;
@@ -1117,6 +1087,7 @@ const _tp = new THREE.Vector3();
 function updateProjectiles(dt) {
   for (let i = G.projectiles.length - 1; i >= 0; i--) {
     const pr = G.projectiles[i];
+    if (pr.kind === 'shot') continue; // sim/combat.js flies those
     _tp.copy(pr.tgt.pos); _tp.y += chest(pr.tgt);
     const d = pr.pos.distanceTo(_tp);
     if (d < 0.6 || pr.tgt.dead && d < 1.5) {
@@ -1149,45 +1120,45 @@ export function updatePlayer(dt, input) {
 
   const prev = p.pos.clone();
   let speed = 0;
-  // charge movement
-  if (p.charging) {
-    const t = p.charging.target;
-    const d = dist2d(p.pos, t.pos);
-    if (t.dead || G.t > p.charging.until || d <= 1.2 + t.radius + p.radius) {
-      if (!t.dead && d <= 3 + t.radius) {
-        applyAura(t, { id: 'charge_stun', name: 'Charge Stun', icon: 'stun:#ff4', debuff: true, dur: 1.5, stun: true, src: p });
-        strike(p, t, 'hit', 'charge');
-        engage(t, p);
-      }
-      p.charging = null;
-    } else {
-      const dx = t.pos.x - p.pos.x, dz = t.pos.z - p.pos.z;
-      const s = Math.min(d, 32 * dt);
-      p.pos.x += dx / d * s; p.pos.z += dz / d * s; faceTarget(p, t); speed = 12;
-    }
-  } else {
-    const rooted = hasAura(p, 'root') || hasAura(p, 'stun');
-    if (input.steer) p.yaw = input.camYaw;
-    else p.yaw += input.turn * dt * 2.8;
-    let mx = input.strafe, mz = input.fwd;
-    if (input.autorun && mz === 0) mz = 1;
-    if ((mx || mz) && !rooted) {
-      const len = Math.hypot(mx, mz); mx /= len; mz /= len;
-      let sp = mz < 0 ? 4.5 : 7.5;
+  // ---- actions: where you aim is where they go (sim/combat.js)
+  const camYaw = input.aimYaw ?? input.camYaw ?? p.yaw;
+  const aim = { yaw: camYaw, pitch: input.aimPitch || 0, point: input.aimPoint || null };
+  p.aim = aim;
+  let mx = input.strafe || 0, mz = input.fwd || 0;
+  if (input.autorun && mz === 0) mz = 1;
+  const moveYaw = (mx || mz) ? camYaw + Math.atan2(-mx, mz) : null; // camera-relative
+  if (input.attack) pressLight(p, aim);
+  if (input.attackUp) releaseLight(p, aim);
+  if (input.heavy) pressHeavy(p, aim);
+  if (input.dodge) pressDodge(p, moveYaw);
+  setBlock(p, !!input.block);
+  if (input.skill) useAbility(input.skill);
+  const mult = updateActor(p, dt);
+  applyKnock(p, dt);
+  const acting = !!p.act && p.act.kind !== 'dodge' || p.blocking;
+  {
+    const rooted = hasAura(p, 'root') || hasAura(p, 'stun') || staggered(p);
+    // face the crosshair while attacking, blocking or casting; otherwise the way you're walking
+    if (acting) p.yaw = turnTo(p.yaw, camYaw, dt * 18);
+    else if (moveYaw != null && !rooted && mult > 0) p.yaw = turnTo(p.yaw, moveYaw, dt * 12);
+    p.sprinting = !!input.sprint && moveYaw != null && !acting && p.stam > 1 && !p.swimming;
+    if (p.sprinting) { p.stam = Math.max(0, p.stam - 9 * dt); p.lastStam = G.t; }
+    if (moveYaw != null && !rooted && mult > 0) {
+      let sp = 7.5 * (p.sprinting ? 1.45 : 1) * mult;
       if (p.swimming) sp *= 0.65;
       sp *= slowFactor(p);
-      const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw), rx = -Math.cos(p.yaw), rz = Math.sin(p.yaw);
       const step = sp * dt;
-      const nx = p.pos.x + (fx * mz + rx * mx) * step, nz = p.pos.z + (fz * mz + rz * mx) * step;
+      const nx = p.pos.x + Math.sin(moveYaw) * step, nz = p.pos.z + Math.cos(moveYaw) * step;
       const h0 = surfaceAt(p.pos.x, p.pos.z, p.pos.y), h1 = surfaceAt(nx, nz, p.pos.y);
       if ((h1 - h0) / step < 1.6 || p.swimming || h1 < h0) { p.pos.x = nx; p.pos.z = nz; }
-      speed = sp * (mz < 0 ? -1 : 1);
+      // the legs: forward, or backward when backing away while facing the aim
+      speed = sp * (acting && Math.cos(moveYaw - p.yaw) < -0.3 ? -1 : 1);
     }
     collide(p.pos, p.radius);
   }
   p.moving = dist2d(prev, p.pos) > 0.001;
   if (p.moving) {
-    if (p.cast) interruptCast();
+    if (p.cast && p.cast.id !== '_bolt') interruptCast();
     if (p.auras.some(a => a.food || a.drink)) removeAura(p, a => a.food || a.drink);
   }
 
@@ -1198,7 +1169,7 @@ export function updatePlayer(dt, input) {
     const ty = WATER_Y - 1.35;
     p.pos.y += (ty - p.pos.y) * Math.min(1, dt * 6); p.vy = 0; p.onGround = false;
   } else {
-    if (input.jump && p.onGround) { p.vy = 8.5; p.onGround = false; emit('sound', 'jump'); if (p.cast) interruptCast(); }
+    if (input.jump && p.onGround && !input.block && !(p.act && p.act.kind === 'dodge')) { p.vy = 8.5; p.onGround = false; emit('sound', 'jump'); if (p.cast && p.cast.id !== '_bolt') interruptCast(); }
     p.vy -= 24 * dt;
     p.pos.y += p.vy * dt;
     if (p.pos.y <= ground) { p.pos.y = ground; p.vy = 0; p.onGround = true; }
@@ -1206,30 +1177,11 @@ export function updatePlayer(dt, input) {
     else p.onGround = false;
   }
 
-  // casting
-  if (p.cast && G.t >= p.cast.end) finishCast();
+  // casting (gathering, crafting; the bolt's cast bar is the action's)
+  if (p.cast && p.cast.id !== '_bolt' && G.t >= p.cast.end) finishCast();
 
-  // auto attack
-  const t = G.target;
-  if (p.autoAttack && t && !t.dead && isHostile(t) && !p.charging) {
-    if (inMeleeRange(p, t)) {
-      if (!p.moving && !input.steer) p.yaw = turnTo(p.yaw, Math.atan2(t.pos.x - p.pos.x, t.pos.z - p.pos.z), dt * 10);
-      if (G.t >= p.nextSwing && !p.cast) {
-        if (facingDiff(p, t) > 1.6) { if (G.t - (p.lastFaceErr || 0) > 2) { err('You are facing the wrong way!'); p.lastFaceErr = G.t; } }
-        else {
-          p.nextSwing = G.t + p.stats.wpn[2];
-          p.attackStart = G.t;
-          if (Math.random() < 0.06) { emit('float', t, 'Miss', 'miss'); engage(t, p); strike(p, t, 'miss'); }
-          else {
-            const c = Math.random() < p.stats.crit;
-            dealDamage(p, t, weaponDamage(p) * (c ? 2 : 1), { school: 'physical', crit: c });
-            if (p.cls === 'warrior') p.res = Math.min(100, p.res + (9 + p.level * 0.6) * (c ? 2 : 1));
-            strike(p, t, c ? 'crit' : 'hit');
-          }
-        }
-      }
-    }
-  } else if (p.autoAttack && (!t || t.dead)) p.autoAttack = false;
+  // the target frame follows whoever you last hit, for a while
+  if (G.target && G.targetUntil && G.t > G.targetUntil && !G.hovered) setTarget(null);
 
   // regen
   const ooc = !p.inCombat && G.t - p.lastCombat > 4;
@@ -1237,7 +1189,7 @@ export function updatePlayer(dt, input) {
   if (p.cls === 'mage') {
     const rate = G.t - p.lastManaSpend > 5 ? 0.022 : 0.004;
     p.res = Math.min(p.maxRes, p.res + p.maxRes * rate * dt);
-  } else if (ooc) p.res = Math.max(0, p.res - 2.5 * dt);
+  } else p.res = p.stam; // the warrior's bar is stamina
 
   p.moveSpeed = speed;
 }
@@ -1263,6 +1215,8 @@ export function updateGame(dt, input) {
   updateBots(dt);
   updateWorldEvents(dt);
   updateProjectiles(dt);
+  updateShots(dt);
+  runCombatTimers(); runAITimers();
   updateObjects();
   if (G.target && G.target.kind === 'mob' && G.target.dead && G.target.hidden) setTarget(null);
   if (G.loot && (dist2d(G.loot.pos, G.player.pos) > 7 || !G.loot.loot)) { G.loot = null; emit('lootWindow', null); }

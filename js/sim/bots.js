@@ -1,5 +1,6 @@
 // Simulated players: they travel, quest, hunt, rest, die, level up, chat, and occasionally lend a hand.
 import * as THREE from 'three';
+import { initActor, updateActor, applyKnock, pressLight, releaseLight, pressHeavy, pressDodge, setBlock, staggered } from './combat.js';
 import { SPAWNS, NPCS, XP_TABLE, MAX_LEVEL, GRAVEYARD, MOBS } from './data.js';
 import { heightAt, collide, isWater, WATER_Y } from './terrain.js';
 import {
@@ -102,6 +103,7 @@ function botStats(b) {
   const L = b.level;
   b.maxHp = Math.round(b.cls === 'warrior' ? 110 + L * 28 : 85 + L * 21);
   b.armor = b.cls === 'warrior' ? 15 + L * 22 : 5 + L * 7;
+  b.maxStam = 80 + 4 * L;
 }
 
 /** A random outfit that fits the bot's class and level (the view builds the model from it). */
@@ -110,7 +112,7 @@ function botLook(b) {
   if (b.cls === 'warrior') {
     look.shirt = pick([0x8a8f96, 0x7a8c99, 0x6a5a4a, 0xb0b6c0, 0x7a4a2a, 0x5a6a7a]);
     look.pants = pick([0x4b4033, 0x3a3a3a, 0x4a6a7a, 0x5a4a3a]);
-    look.weapon = pick(['sword', 'sword', 'axe']);
+    look.weapon = pick(['sword', 'sword', 'axe']); look.shield = pick([0x6a4a2a, 0x5a3a22, 0x4a5a6a, 0x7a2a22]);
     if (b.level >= 4) look.shoulders = pick([0x9a9a9a, 0x8a7a5a, 0xb0b6c0]);
     if (b.level >= 5 && Math.random() < 0.6) look.helm = pick([0x888888, 0xd4a017, 0x8a1a1a]);
     if (b.level >= 7 && Math.random() < 0.5) look.cape = pick([0x2a4f8a, 0x8a2a0a, 0x2a6a3a]);
@@ -134,6 +136,8 @@ function createBot(level, start) {
     helpCd: 0, helping: null, huntArea: null, idleUntil: 0, speed: 0, route: [], routeGoal: null,
   };
   botStats(b); b.hp = b.maxHp;
+  b.skill = rand(0.2, 0.9); // how well it reads a telegraph: 0.2 mashes buttons, 0.9 parries on the beat
+  initActor(b);
   b.pos.set(start.x, heightAt(start.x, start.z), start.z);
   b.lastPos.copy(b.pos);
   b.look = botLook(b);
@@ -217,29 +221,61 @@ function fight(b, dt) {
   const m = b.target;
   if (!m || m.dead || m.state === 'evade') return endFight(b);
   // don't steal: drop mobs tagged by someone else unless they're attacking us or we're helping
-  if (m.tapper && m.tapper !== b && m.target !== b && b.helping !== m && !m.temp) return endFight(b); // (everyone fights an event's foes)
-  const d = dist2d(b.pos, m.pos);
-  const range = b.cls === 'mage' ? 20 : 1.9 + m.radius + 0.4;
-  if (d > range) {
-    if (b.cast && b.cls === 'mage' && d < range + 3) { /* keep casting */ }
-    else { b.cast = null; moveTo(b, m.pos.x, m.pos.z, dt, 7, range * 0.85); return; }
-  }
-  b.yaw = turnTo(b.yaw, Math.atan2(m.pos.x - b.pos.x, m.pos.z - b.pos.z), dt * 10);
-  const L = b.level;
+  if (m.tapper && m.tapper !== b && m.target !== b && b.helping !== m && !m.temp) return endFight(b);
+  const d = dist2d(b.pos, m.pos) - (m.radius || 0.6) - b.radius, toM = Math.atan2(m.pos.x - b.pos.x, m.pos.z - b.pos.z);
+  const winding = m.ai && m.ai.phase === 'windup' && m.ai.target === b;
+  if (b.act && b.act.kind === 'dodge') return;
   if (b.cls === 'warrior') {
-    if (G.t >= b.nextAttack) {
-      b.nextAttack = G.t + 2.6; b.attackStart = G.t;
-      const heavy = Math.random() < 0.35;
-      dealDamage(b, m, (8 + L * 5) * rand(0.85, 1.15) * (heavy ? 1.6 : 1), { school: 'physical' });
-      strike(b, m, 'hit', heavy ? 'heavy' : 'normal');
+    // close in, swing when it's in reach and not about to hit us (unless we're bold enough to trade)
+    if (d > 1.6) { if (!b.blocking) moveTo(b, m.pos.x, m.pos.z, dt, 7, (m.radius || 0.6) + 1.4); return; }
+    b.yaw = turnTo(b.yaw, toM, dt * 12);
+    if (b.blocking) return;
+    const aim = { yaw: toM };
+    if (G.t >= b.nextAttack && (!winding || Math.random() > b.skill)) {
+      b.nextAttack = G.t + rand(0.05, 0.35) + (1 - b.skill) * 0.4;
+      if ((staggered(m) || m.guarding) && Math.random() < 0.6) pressHeavy(b, aim); else pressLight(b, aim);
     }
   } else {
-    if (!b.cast && G.t >= b.nextAttack) b.cast = { name: 'Firebolt', start: G.t, end: G.t + 2.0 };
-    if (b.cast && G.t >= b.cast.end) {
-      b.cast = null; b.nextAttack = G.t + rand(0.4, 1.0);
-      const frost = Math.random() < 0.3;
-      projectile(b, m, frost ? 0x88ccff : 0xff6a1a, 0.3, () => dealDamage(b, m, (18 + L * 7) * rand(0.9, 1.1), { school: frost ? 'frost' : 'fire' }));
+    // keep 9-14 m away and cast; back off when it closes in
+    const aimPt = m.pos.clone(); aimPt.y += 1.0;
+    const lead = m.moveSpeed ? 0.25 : 0; aimPt.x += Math.sin(m.yaw) * m.moveSpeed * lead; aimPt.z += Math.cos(m.yaw) * m.moveSpeed * lead;
+    const aim = { yaw: toM, point: aimPt };
+    if (d > 16) { moveTo(b, m.pos.x, m.pos.z, dt, 7, 12); return; }
+    if (d < 6 && !b.act) { stepAway(b, toM + Math.PI + (b.id.length % 2 ? 0.5 : -0.5), dt, 6); return; }
+    b.yaw = turnTo(b.yaw, toM, dt * 12);
+    const a = b.act;
+    if (a && a.kind === 'cast') { if (G.t - a.t0 > (b.chargeFor || 0.35)) releaseLight(b, aim); return; }
+    if (!a && G.t >= b.nextAttack) {
+      b.nextAttack = G.t + rand(0.3, 0.8);
+      if (Math.random() < 0.25) pressHeavy(b, aim);
+      else { b.chargeFor = Math.random() < 0.4 ? rand(0.8, 1.3) : rand(0.3, 0.45); pressLight(b, aim); }
     }
+  }
+}
+function stepAway(b, yaw, dt, sp) {
+  b.pos.x += Math.sin(yaw) * sp * dt; b.pos.z += Math.cos(yaw) * sp * dt; collide(b.pos, b.radius); b.speed = sp; b.yaw = turnTo(b.yaw, yaw + Math.PI, dt * 8);
+}
+/** Read the telegraphs of anything about to hit this bot: parry, block or dodge, as well as it can. */
+function react(b) {
+  if (b.dead || staggered(b)) return;
+  let threat = null;
+  for (const m of G.mobs) if (!m.dead && m.ai && m.ai.phase === 'windup' && m.ai.target === b) { const left = m.ai.move.windup - (G.t - m.ai.t0); if (!threat || left < threat.left) threat = { m, left, mv: m.ai.move }; }
+  if (!threat) { if (b.blocking && G.t > (b.blockUntil || 0)) setBlock(b, false); return; }
+  const { m, left, mv } = threat;
+  if (b.readMove === m.ai.t0) return; // decided already
+  // a reaction time; then a decision, as good as its skill
+  const reactAt = 0.12 + (1 - b.skill) * 0.25;
+  if (left > reactAt + 0.25 && left > 0.2) return;
+  b.readMove = m.ai.t0;
+  if (Math.random() > b.skill * 0.9) return; // didn't see it coming
+  const canBlock = mv.block !== false && (b.cls === 'warrior' || Math.random() < 0.4);
+  if (canBlock && Math.random() < 0.75) {
+    // raise the block late enough to parry, if it's good
+    const late = Math.random() < b.skill ? Math.max(0, left - 0.15) : 0;
+    after(late, () => { if (!b.dead) { setBlock(b, true); b.blockUntil = G.t + 0.5; } });
+  } else {
+    const side = Math.atan2(b.pos.x - m.pos.x, b.pos.z - m.pos.z) + (Math.random() < 0.5 ? 1.4 : -1.4);
+    after(Math.max(0, left - 0.18), () => { if (!b.dead) pressDodge(b, side); });
   }
 }
 
@@ -316,6 +352,7 @@ function updateBot(b, dt) {
   }
   tickAuras(b);
   if (b.dead) return;
+  updateActor(b, dt); applyKnock(b, dt); react(b);
 
   if (b.state !== 'fight') {
     const att = attackerOf(b);

@@ -15,6 +15,7 @@ import { say, stopVoice, isSpeaking, replayLast, voiceOn } from './voice.js';
 import { PROFESSIONS, RECIPES, TRAINERS, PROF_RANKS, directionsLine, moneyText } from './sim/data.js';
 import { knownRecipes, craftableCount, craftProblem, startCraft, difficulty, DIFF_COLOR, trainOptions, train, profOf, canGather } from './sim/crafting.js';
 import { eventNear, eventStatus } from './sim/worldevents.js';
+import { on } from './sim/events.js';
 export function iconSpec(spec, fallbackColor = '#ddd') { const [g, c] = String(spec || 'question').split(':'); return svgIcon(g, c || fallbackColor); }
 
 const $ = (id) => document.getElementById(id);
@@ -154,8 +155,7 @@ function updateActionBar() {
   const p = G.player;
   for (const b of abButtons) {
     const ab = ABILITIES[b.id];
-    const cdEnd = Math.max(p.cds[b.id] || 0, ab.offGcd ? 0 : p.gcdEnd);
-    const total = (p.cds[b.id] || 0) > p.gcdEnd ? ab.cd : 1.5;
+    const cdEnd = p.cds[b.id] || 0, total = ab.cd || 1;
     const rem = cdEnd - G.t;
     if (rem > 0 && p.level >= ab.level) {
       const k = Math.min(1, rem / total);
@@ -163,14 +163,10 @@ function updateActionBar() {
       b.cd.style.background = `conic-gradient(rgba(0,0,0,0.7) ${k * 360}deg, transparent 0)`;
       b.cdt.textContent = rem > 1.6 ? Math.ceil(rem) : '';
     } else { b.cd.style.display = 'none'; b.cdt.textContent = ''; }
-    const noRes = p.res < costOf(b.id);
-    let bad = noRes;
-    if (!bad && ab.range === 'melee') bad = !G.target || G.target.dead || G.target.kind !== 'mob';
-    if (b.id === 'execute' && G.target && G.target.kind === 'mob') bad = bad || G.target.hp / G.target.maxHp > 0.2;
-    if (b.id === 'charge') bad = bad || p.inCombat;
+    // skills cost stamina (warrior) or mana (mage); they're aimed, so there's no "no target"
+    const noRes = (p.cls === 'mage' ? p.res : p.stam) < costOf(b.id);
     b.el.classList.toggle('nores', noRes);
-    b.el.classList.toggle('unusable', bad);
-    b.el.classList.toggle('auto', b.id === 'strike' && p.autoAttack);
+    b.el.classList.toggle('unusable', noRes);
   }
 }
 
@@ -980,8 +976,30 @@ function drawEventIcon(ctx, x, y, s, pulse) {
   ctx.restore();
 }
 
+// ---------------- the crosshair, stamina and charge (action combat) ----------------
+let lastHp = 0;
+function updateCrosshair() {
+  const p = G.player, ch = $('crosshair'); if (!ch || !p) return;
+  ch.classList.toggle('foe', !!(G.hovered && !G.hovered.dead));
+  // stamina: a bar under the crosshair that shows while it isn't full
+  const st = $('stamBar'), k = p.maxStam ? p.stam / p.maxStam : 1;
+  st.style.opacity = k < 0.995 ? 1 : 0;
+  st.firstElementChild.style.width = (k * 100).toFixed(1) + '%';
+  st.classList.toggle('low', k < 0.25);
+  // a mage's charging bolt fills a ring
+  const a = p.act, ring = $('chargeRing');
+  if (a && a.kind === 'cast') { const c = Math.max(0, Math.min(1, (G.t - a.t0 - 0.25) / a.move.charge)); ring.style.opacity = 1; ring.style.background = `conic-gradient(${c >= 1 ? '#ffd27a' : '#ff8a3a'} ${c * 360}deg, rgba(0,0,0,0.25) 0)`; }
+  else ring.style.opacity = 0;
+  // the hint to click in, when the mouse isn't captured
+  $('clickHint').style.display = !document.body.classList.contains('aiming') && !anyWindowOpen() && !p.dead ? 'block' : 'none';
+  if (p.hp < lastHp - 0.5) { ch.classList.remove('hurt'); void ch.offsetWidth; ch.classList.add('hurt'); }
+  lastHp = p.hp;
+}
+on('hit', (tgt, o) => { if (o && o.src === G.player && tgt !== G.player) { const ch = $('crosshair'); if (ch) { ch.classList.remove('hitmark'); void ch.offsetWidth; ch.classList.add('hitmark'); } } });
+
 export function updateUI(camera, dt) {
   updateEventPanel(dt);
+  updateCrosshair();
   updateFrames();
   updateActionBar();
   updateCastBar();
@@ -997,7 +1015,7 @@ export function initUI() {
   document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => toggleWindow(b.dataset.close, false));
   document.querySelectorAll('[data-toggle]').forEach(b => b.onclick = () => toggleWindow(b.dataset.toggle));
   $('lootAll').onclick = () => { const m = G.loot; if (!m || !m.loot) return; while (m.loot && m.loot.items.length) { const n = m.loot.items.length; takeLoot(0); if (m.loot && m.loot.items.length === n) break; } };
-  $('pRes').className = 'fill ' + (G.player.cls === 'mage' ? 'res-mana' : 'res-rage');
+  $('pRes').className = 'fill ' + (G.player.cls === 'mage' ? 'res-mana' : 'res-stam');
   const [pg, pc] = portraitFor(G.player); $('pIcon').innerHTML = svgIcon(pg, pc);
   buildActionBar();
   updateXP();

@@ -206,7 +206,7 @@ export const EVENT_DEFS = [
           foe(ev, type, from[0], from[1], () => ({ x: tx + ox, z: tz + oz }), {
             hpMul: type === 'firebrand' ? 2.2 + 0.5 * (n - 1) : 1, aggro: 13,
             arrive: (m, dt) => { // torching it
-              m.torching = name; ev.burn = Math.min(100, ev.burn + 0.4 * dt);
+              m.torching = name; ev.burn = Math.min(100, ev.burn + 0.3 * dt);
               if (G.t > (m.fxAt || 0)) { m.fxAt = G.t + rand(0.6, 1.2); emit('fx', 'burst', { pos: m.pos.clone(), color: 0xff7a2a }); }
               return 0;
             },

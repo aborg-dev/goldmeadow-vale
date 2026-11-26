@@ -7,6 +7,8 @@ import { on } from './sim/events.js';
 import { heightAt, roadDist } from './sim/terrain.js';
 import { groundRing } from './world.js';
 import { makeHumanoid, makeModelFor, animateModel, flinch } from './models.js';
+import { initCombatView, updateCombatView, COMBAT_FX } from './view-combat.js';
+import { attackPhase } from './sim/mobai.js';
 import * as FX from './fx.js';
 import * as UI from './ui.js';
 import { sfx, stopCast } from './audio.js';
@@ -224,6 +226,10 @@ function castFx(u) {
   for (const h of [u.model.handL, u.model.handR]) { h.getWorldPosition(_hp); FX.channel(_hp, color, 1); }
 }
 const swing = (u, len) => G.t - u.attackStart < len ? (G.t - u.attackStart) / len : -1;
+// an actor's swing (sim/combat.js): its length is the move's; the strike lands 30-60% of the way through
+const actSwing = (u) => (u.attackLen ? swing(u, u.attackLen) : swing(u, 0.45));
+const rollOf = (u) => (u.act && u.act.kind === 'dodge' && u.act.move.kind === 'roll' ? Math.min(1, (G.t - u.act.t0) / u.act.move.dur) : -1);
+const staggerOf = (u) => !!u.staggerUntil && G.t < u.staggerUntil;
 
 function animState(u) {
   if (u.dead) return { dead: true };
@@ -231,13 +237,19 @@ function animState(u) {
     case 'player': {
       const c = u.cast;
       return {
-        speed: u.moveSpeed, attack: swing(u, 0.45), air: !u.onGround && !u.swimming, swim: u.swimming,
+        speed: u.moveSpeed, attack: actSwing(u), swing: u.attackKind, block: u.blocking, roll: rollOf(u), stagger: staggerOf(u),
+        air: !u.onGround && !u.swimming, swim: u.swimming,
         cast: !!c && c.id !== '_collect' && c.id !== '_gather' && !(c.id === '_craft' && c.recipe[0] !== 'a'),
         sit: u.auras.some(a => a.food || a.drink),
       };
     }
-    case 'mob': return u.def.dummy ? { speed: 0, attack: -1 } : { speed: u.moveSpeed, attack: swing(u, 0.5), cast: !!u.cast };
-    case 'bot': return { speed: u.moveSpeed, attack: swing(u, 0.45), cast: !!u.cast, sit: u.sitting };
+    case 'mob': {
+      if (u.def.dummy) return { speed: 0, attack: -1 };
+      const mv = u.ai && u.ai.move;
+      const swingKind = !mv ? null : mv.heavy ? 'overhead' : mv.arc >= 120 ? 'sweep' : mv.kind === 'lunge' || mv.kind === 'charge' ? 'thrust' : mv.kind === 'proj' ? 'cast' : (u.ai.t0 * 10 | 0) % 2 ? 'r2l' : 'overhead';
+      return { speed: u.moveSpeed, attack: attackPhase(u), swing: swingKind, cast: false, stagger: staggerOf(u), block: !!u.guarding, paw: mv && mv.anim === 'paw' };
+    }
+    case 'bot': return { speed: u.moveSpeed, attack: actSwing(u), swing: u.attackKind, block: u.blocking, roll: rollOf(u), stagger: staggerOf(u), cast: !!u.cast, sit: u.sitting };
     case 'escort': return { speed: u.moveSpeed, attack: -1 };
     case 'citizen': return { speed: u.moveSpeed, attack: -1, sit: !!u.sat, cast: u.role === 'bard' && u.mode === 'bard' && !u.moveSpeed && Math.sin(G.t * 0.3) > -0.6 };
     default: return { speed: 0, attack: -1 };
@@ -246,11 +258,19 @@ function animState(u) {
 // how far away each kind of unit is still animated
 const ANIM_RANGE = { player: 1e9, mob: 120, bot: 130, npc: 150, citizen: 90, escort: 150 };
 
+const ease01 = (k) => k < 0.5 ? 2 * k * k : 1 - 2 * (1 - k) * (1 - k);
 function updateUnit(u, dt) {
   const m = u.mesh; if (!m) return;
   m.visible = !u.hidden;
   if (u.hidden) return;
   m.position.copy(u.pos); m.rotation.y = u.yaw;
+  const roll = (u.kind === 'player' || u.kind === 'bot') ? rollOf(u) : -1;
+  if (roll >= 0) {
+    // a forward roll, about the hips (whichever way it's going, the body turns to face it)
+    const th = ease01(roll) * Math.PI * 2, c = 0.75;
+    m.rotation.order = 'YXZ'; m.rotation.y = u.act.yaw; m.rotation.x = th;
+    m.position.y += c - c * Math.cos(th); m.position.x += Math.sin(u.act.yaw) * -c * Math.sin(th) * 0.2; m.position.z += Math.cos(u.act.yaw) * -c * Math.sin(th) * 0.2;
+  } else if (m.rotation.x) m.rotation.x = 0;
   if (u.kind === 'npc' && u.marker) {
     const kind = u.questMarker;
     u.marker.visible = !!kind;
@@ -302,13 +322,16 @@ function onProjectile(pr) {
   sfx('launch', { school: pr.school, pos: src === G.player ? null : src.pos, vol: src === G.player ? 1 : 0.7 });
   projMeshes.set(pr, { mesh: m, off, t0: G.t, color: new THREE.Color(color), near: near(src.pos, 90) });
 }
-function onImpact(pr) {
+function onImpact(pr, hitUnit) {
   const v = projMeshes.get(pr); if (!v) return;
+  if (pr.kind === 'shot' && pr.pierce && hitUnit) { if (v.near) FX.burst(pr.pos, v.color, 10, { y: 0, size: 0.2, speed: 4 }); return; } // a piercing shard flies on
   V.scene.remove(v.mesh); projMeshes.delete(pr);
   if (!v.near) return;
-  const h = pr.tgt.model ? pr.tgt.model.height * 0.6 : 1;
-  sfx('impact', { school: pr.school, pos: pr.tgt === G.player ? null : pr.tgt.pos });
-  FX.burst(pr.tgt.pos, v.color, Math.round(14 + pr.size * 30), { y: h, size: 0.25 + pr.size * 0.4, speed: 5 });
+  // a shot that hit something, or the ground, or nothing (a homing bolt always hits its target)
+  const tgt = pr.kind === 'shot' ? hitUnit : pr.tgt;
+  const at = tgt ? tgt.pos : pr.pos, h = tgt ? (tgt.model ? tgt.model.height * 0.6 : 1) : 0;
+  sfx('impact', { school: pr.school, pos: tgt === G.player ? null : at });
+  FX.burst(at, v.color, Math.round(14 + pr.size * 30), { y: h, size: 0.25 + pr.size * 0.4, speed: 5 });
 }
 function updateProjectiles(dt) {
   for (const [pr, v] of projMeshes) {
@@ -411,6 +434,7 @@ export function updateView(dt) {
   if (G.player.model) playerFeet(G.player);
   updateProjectiles(dt);
   updateEffects(dt);
+  updateCombatView();
   updateCityView(dt);
 }
 
@@ -462,7 +486,9 @@ export function initView(scene) {
   on('aggro', (m) => { if (near(m.pos, 40)) sfx('aggro', { kind: m.def.model === 'human' || m.def.model === 'goblin' ? 'humanoid' : m.def.model, pos: m.pos, vol: 0.9 }); });
   on('projectile', onProjectile);
   on('impact', onImpact);
-  on('fx', (kind, o) => FX_KINDS[kind](o));
+  on('fx', (kind, o) => (FX_KINDS[kind] || COMBAT_FX[kind])?.(o));
+  initCombatView(scene);
+  on('swing', (u, kind, hitSomething) => { if (!hitSomething && near(u.pos, 40)) sfx('strike', { weapon: kind === 'spell' ? 'staff' : 'sword', target: 'flesh', outcome: 'miss', style: kind === 'overhead' ? 'heavy' : 'normal', pos: u === G.player ? null : u.pos, vol: u === G.player ? 0.9 : 0.6, contact: 0.15 }); });
   on('levelup', (u) => {
     UI.bigText(`Level ${u.level}!`, 'level');
     pillarEffect({ pos: u.pos, color: 0xffd84a, follow: u });

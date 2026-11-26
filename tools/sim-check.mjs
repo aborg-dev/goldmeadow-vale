@@ -65,11 +65,14 @@ const p = G.player;
 const { QUESTS } = await import('../js/sim/data.js');
 let kills = 0, deaths = 0;
 onAny((type, u) => { if (type === 'death' && u.kind === 'mob' && u.tapper === p) kills++; if (type === 'death' && u === p) deaths++; });
-const input = { fwd: 0, strafe: 0, turn: 0, jump: false, steer: true, camYaw: 0, autorun: false };
+const input = { fwd: 0, strafe: 0, turn: 0, jump: false, camYaw: 0, autorun: false };
+const { makeBrain } = await import('./autoplay.mjs');
+const brain = makeBrain(game, { skill: 0.6 });
 const dt = 1 / 30, steps = Math.round(minutes * 60 / dt);
 const tSim = performance.now();
 for (let i = 0; i < steps; i++) {
-  input.fwd = 0; input.jump = false;
+  if (!G.target || G.target.dead) Object.assign(input, { fwd: 0, strafe: 0, attack: false, heavy: false, block: false, dodge: false, attackUp: false, skill: null });
+  input.jump = false;
   if (p.dead) { if (i % 90 === 0) game.releaseSpirit(); }
   else {
     for (const qid in QUESTS) { const st = game.questStatus(qid); if (st === 'available') game.acceptQuest(qid); else if (st === 'complete') game.turnInQuest(qid, 0); }
@@ -82,13 +85,12 @@ for (let i = 0; i < steps; i++) {
       game.setTarget(prey || null); t = prey;
     }
     if (t && !t.dead) {
-      input.camYaw = Math.atan2(t.pos.x - p.pos.x, t.pos.z - p.pos.z);
-      if (!game.inMeleeRange(p, t)) input.fwd = 1;
-      else { game.startAutoAttack(); if (p.res >= 15 && !p.cast) game.useAbility('strike'); }
-      if (i % 200 === 0) input.jump = true;
+      brain.step(input, t); // aims, closes in, attacks, reads telegraphs (tools/autoplay.mjs)
+      if (i % 200 === 0 && !input.block) input.jump = true;
     }
   }
   game.updateGame(dt, input);
+  if (process.env.TRACE && i % 90 === 0) { const t = G.target; console.log(`t=${G.t.toFixed(0)} at ${p.pos.x.toFixed(0)},${p.pos.z.toFixed(0)} target ${t ? `${t.name} ${game.dist2d(t.pos, p.pos).toFixed(1)} m, hp ${t.hp}` : '-'}; doing ${p.act?.kind || "-"}; hp ${Math.round(p.hp)}; kills ${kills}; target state ${t?.state}, tapper ${t?.tapper?.name}`); }
 }
 const simMs = performance.now() - tSim;
 

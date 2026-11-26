@@ -138,6 +138,24 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-f
 #pHp { background: linear-gradient(180deg, #7cf06a, #2fb52a 45%, #137a12); }
 .res-mana { background: linear-gradient(180deg, #7fb0ff, #2e62e0 45%, #12307a) !important; }
 .res-rage { background: linear-gradient(180deg, #ff8a7a, #d42a1e 45%, #6e0e08) !important; }
+.res-stam { background: linear-gradient(180deg, #ffe08a, #d8a21e 45%, #7a5208) !important; }
+/* action combat: the crosshair, stamina and a mage's charge */
+#crosshair { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; pointer-events: none; display: none; }
+body.aiming #crosshair { display: block; }
+#crosshair i { position: absolute; left: 13px; top: 13px; width: 4px; height: 4px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px rgba(0,0,0,.7), 0 0 6px rgba(0,0,0,.6); transition: transform .08s; }
+#crosshair::before, #crosshair::after { content: ''; position: absolute; border: 2px solid rgba(255,255,255,.75); border-radius: 50%; inset: 3px; box-shadow: 0 0 0 1px rgba(0,0,0,.35); opacity: .5; }
+#crosshair::after { display: none; }
+#crosshair.foe::before { border-color: #ff6a4a; opacity: .9; }
+#crosshair.foe i { background: #ff8a6a; }
+#crosshair.hitmark i { animation: hitmark .18s ease-out; }
+@keyframes hitmark { 0% { transform: scale(3.2); background: #ffd27a; } 100% { transform: scale(1); } }
+#crosshair.hurt::before { animation: hurtflash .3s ease-out; }
+@keyframes hurtflash { 0% { border-color: #ff2a1a; inset: -6px; opacity: 1; } 100% { inset: 3px; } }
+#chargeRing { position: absolute; inset: -6px; border-radius: 50%; opacity: 0; -webkit-mask: radial-gradient(circle, transparent 15px, #000 16px); mask: radial-gradient(circle, transparent 15px, #000 16px); }
+#stamBar { position: absolute; left: 50%; top: calc(50% + 34px); width: 120px; margin-left: -60px; height: 6px; border-radius: 3px; background: rgba(0,0,0,.55); border: 1px solid rgba(0,0,0,.8); overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .4s; }
+#stamBar > div { height: 100%; background: linear-gradient(180deg, #ffe08a, #d8a21e); }
+#stamBar.low > div { background: linear-gradient(180deg, #ff9a6a, #d8401e); }
+#clickHint { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); color: #f0e6d0; font-size: 14px; background: rgba(0,0,0,.45); padding: 6px 14px; border-radius: 6px; pointer-events: none; display: none; text-shadow: 1px 1px 0 #000; }
 #tCast { display: none; height: 13px; margin-top: 4px; }
 #tCast .fill { background: linear-gradient(180deg, #ffe680, #f0aa20 50%, #9a5a00); }
 #tCast span { font-size: 10px; line-height: 13px; }

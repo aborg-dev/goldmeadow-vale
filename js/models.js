@@ -153,9 +153,19 @@ export function makeHumanoid(o = {}) {
   let weapon = null;
   const handR = arms[1].end, handL = arms[0].end;
   if (o.weapon) { weapon = makeWeapon(o.weapon); weapon.position.y -= 0.06; handR.add(weapon); }
+  let shield = null;
+  if (o.shield) {
+    // a round wooden shield with a rim and a boss, strapped to the left forearm
+    shield = new THREE.Group();
+    const face = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.06, 12), M(typeof o.shield === 'number' ? o.shield : 0x6a4a2a));
+    face.rotation.x = Math.PI / 2; face.castShadow = true; shield.add(face);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.035, 5, 14), M(0x6a6a72)); shield.add(rim);
+    const boss = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2), M(0x9a9aa2)); boss.rotation.x = Math.PI / 2; boss.position.z = 0.03; shield.add(boss);
+    shield.position.set(-0.05, 0.12, 0.12); shield.rotation.y = 0; arms[0].joint.add(shield);
+  }
   const s = o.scale ?? 1; g.scale.setScalar(s);
   return {
-    kind: 'humanoid', group: g, body, torso, head, legs, arms, cape, weapon, handL, handR, eyes: [eyeL, eyeR],
+    kind: 'humanoid', group: g, body, torso, head, legs, arms, cape, weapon, shield, handL, handR, eyes: [eyeL, eyeR],
     legL: legs[0].root, legR: legs[1].root, armL: arms[0].root, armR: arms[1].root,
     height: (hipY + shY + 0.7) * s, hipY, phase: 0, deadT: 0, hurt: 0, blinkT: Math.random() * 4, look: 0, lookT: 0, caster: o.weapon === 'staff',
   };
@@ -366,19 +376,52 @@ function animHumanoid(m, dt, st, t, sp) {
     }
     torsoX = -0.06; headX = 0.05;
   }
+  if (st.block) {
+    // the guard: shield (or the staff's ward) up in front, knees bent
+    if (m.shield) { aLx = -1.35; aLz = 0.75; eL = -1.55; aRx = -0.55; eR = -0.9; aRz = 0.1; }
+    else { aLx = -1.3; aRx = -1.3; aLz = 0.4; aRz = -0.4; eL = eR = -0.5; }
+    torsoX = 0.14; headX = -0.08; by -= 0.08;
+  }
   if (st.attack >= 0) {
     // wind-up, strike, recover
-    const p = st.attack;
+    const p = st.attack, kind = st.swing || 'overhead';
     const up = ease(p / 0.3), down = ease((p - 0.3) / 0.25), rec = ease((p - 0.6) / 0.4);
-    // blades are raised over the shoulder and chopped down; a staff is drawn back upright and its head swung forward
-    const raised = m.caster ? -1.3 : -2.7, struck = m.caster ? 0.4 : 0.25;
-    const bend = m.caster ? -0.5 : -1.0;
-    if (p < 0.3) { aRx = lerp(aRx, raised, up); eR = lerp(eR, bend, up); torsoY = lerp(torsoY, -0.45, up); torsoX = lerp(torsoX, -0.08, up); }
-    else if (p < 0.6) { aRx = lerp(raised, struck, down); eR = lerp(bend, -0.15, down); torsoY = lerp(-0.45, 0.4, down); torsoX = lerp(-0.08, 0.25, down); aLx = lerp(aLx, 0.4, down); }
-    else { aRx = lerp(struck, aRx, rec); eR = lerp(-0.15, eR, rec); torsoY = lerp(0.4, torsoY, rec); torsoX = lerp(0.25, torsoX, rec); }
-    aRz = 0.15;
-    if (p > 0.3 && p < 0.65) by -= 0.06 * Math.sin((p - 0.3) / 0.35 * Math.PI);
+    if (kind === 'r2l' || kind === 'l2r' || kind === 'sweep') {
+      // a flat slash: the blade swept across in front, the body turning with it
+      const dir = kind === 'l2r' ? -1 : 1, wide = kind === 'sweep' ? 1.4 : 1;
+      const z0 = 1.15 * dir, z1 = -0.7 * dir, y0 = -0.7 * dir * wide, y1 = 0.75 * dir * wide;
+      if (p < 0.3) { aRx = lerp(aRx, -1.35, up); aRz = lerp(aRz, z0, up); eR = lerp(eR, -0.7, up); torsoY = lerp(torsoY, y0, up); }
+      else if (p < 0.6) { aRx = -1.45; aRz = lerp(z0, z1, down); eR = lerp(-0.7, -0.1, down); torsoY = lerp(y0, y1, down); torsoX = 0.15; }
+      else { aRx = lerp(-1.45, aRx, rec); aRz = lerp(z1, aRz, rec); eR = lerp(-0.1, eR, rec); torsoY = lerp(y1, torsoY, rec); }
+    } else if (kind === 'thrust' || kind === 'execute' || kind === 'charge') {
+      // draw back, then drive straight forward
+      if (p < 0.3) { aRx = lerp(aRx, 0.35, up); eR = lerp(eR, -1.6, up); torsoY = lerp(torsoY, -0.5, up); }
+      else if (p < 0.6) { aRx = lerp(0.35, -1.6, down); eR = lerp(-1.6, -0.02, down); torsoY = lerp(-0.5, 0.3, down); torsoX = lerp(0, 0.3, down); by -= 0.05; }
+      else { aRx = lerp(-1.6, aRx, rec); eR = lerp(-0.02, eR, rec); torsoY = lerp(0.3, torsoY, rec); torsoX = lerp(0.3, torsoX, rec); }
+      aRz = 0.05;
+    } else if (kind === 'cast') {
+      // the staff thrust forward as the spell leaves it
+      const k = p < 0.3 ? up : p < 0.6 ? 1 : 1 - rec;
+      aRx = lerp(aRx, -1.55, k); eR = lerp(eR, -0.05, k); aLx = lerp(aLx, -1.2, k); eL = lerp(eL, -0.4, k); aLz = 0.3; torsoX = 0.1 * k;
+    } else {
+      // blades are raised over the shoulder and chopped down; a staff is drawn back upright and its head swung forward
+      const heavy = kind === 'overhead' && !m.caster;
+      const raised = m.caster ? -1.3 : heavy ? -3.0 : -2.7, struck = m.caster ? 0.4 : 0.25;
+      const bend = m.caster ? -0.5 : -1.0;
+      if (p < 0.3) { aRx = lerp(aRx, raised, up); eR = lerp(eR, bend, up); torsoY = lerp(torsoY, -0.45, up); torsoX = lerp(torsoX, heavy ? -0.2 : -0.08, up); }
+      else if (p < 0.6) { aRx = lerp(raised, struck, down); eR = lerp(bend, -0.15, down); torsoY = lerp(-0.45, 0.4, down); torsoX = lerp(-0.08, heavy ? 0.4 : 0.25, down); aLx = lerp(aLx, 0.4, down); }
+      else { aRx = lerp(struck, aRx, rec); eR = lerp(-0.15, eR, rec); torsoY = lerp(0.4, torsoY, rec); torsoX = lerp(0.25, torsoX, rec); }
+      aRz = 0.15;
+      if (p > 0.3 && p < 0.65) by -= (heavy ? 0.14 : 0.06) * Math.sin((p - 0.3) / 0.35 * Math.PI);
+    }
+    if (m.shield && !st.block) { aLx = Math.min(aLx, -0.7); aLz = 0.35; eL = -1.2; } // the shield stays up, out of the way
   }
+  if (st.roll >= 0) {
+    // tucked into the roll (the view turns the whole body over)
+    for (const L of m.legs) { L.root.rotation.x = damp(L.root.rotation.x, -1.3, 30, dt); L.joint.rotation.x = damp(L.joint.rotation.x, 2.0, 30, dt); }
+    aLx = aRx = -1.6; eL = eR = -1.6; aLz = 0.3; aRz = -0.3; torsoX = 0.6; headX = 0.5;
+  }
+  if (st.stagger) { m.hurt = Math.max(m.hurt, 0.8); torsoZ += Math.sin(t * 9) * 0.12; headY += Math.sin(t * 7) * 0.3; }
   // flinch when hit
   const h = m.hurt;
   torsoX -= h * 0.35; headX -= h * 0.3; torsoZ += h * 0.12;
@@ -423,6 +466,8 @@ function animQuad(m, dt, st, t, sp) {
   let neckX = -0.05 + Math.sin(ph * 2) * 0.06 * mk, jaw = 0, lunge = 0;
   if (st.attack >= 0) {
     const p = st.attack, k = Math.sin(Math.min(1, p / 0.6) * Math.PI);
+    // the wind-up reads: head down, haunches low (a boar paws the ground)
+    if (p < 0.3) { const c = ease(p / 0.3); by -= 0.12 * c; pitch += 0.14 * c * (m.boar ? -1 : 1); if (m.boar && st.paw) m.legs[0].root.rotation.x += Math.sin(t * 18) * 0.5 * c; }
     neckX = -0.35 * k + 0.25 * ease(p / 0.3) * (1 - ease((p - 0.3) / 0.2));
     jaw = 0.5 * Math.sin(Math.min(1, p / 0.5) * Math.PI);
     lunge = 0.35 * k; pitch -= 0.12 * k;
@@ -468,5 +513,5 @@ export function makeModelFor(def) {
   if (def.model === 'dummy') return makeDummy();
   if (def.model === 'crab') return makeCrab(def.color, def.scale ?? 1);
   const c = def.colors || {};
-  return makeHumanoid({ ...c, weapon: def.weapon, scale: def.scale ?? 1, goblin: def.model === 'goblin' });
+  return makeHumanoid({ ...c, weapon: def.weapon, shield: def.shield, scale: def.scale ?? 1, goblin: def.model === 'goblin' });
 }

@@ -213,7 +213,7 @@ export function texturize(mat, kind, space = 'world') {
         px = mix(px, triSample(tPixB, vPixP, vPixN, 0.3) * vec3(0.92), steep);` : ''}
         diffuseColor.rgb *= max(mix(vec3(1.0), px * 2.0, ${STRENGTH[kind].toFixed(2)}), vec3(0.25));
         // fade out (dithered) whatever is right in front of the camera, so it never fills the screen
-        ${kind === 'ground' ? '' : `float camFade = smoothstep(${kind === 'leaves' ? '2.2, 5.0' : '0.5, 1.3'}, distance(vPixW, cameraPosition));
+        ${kind === 'ground' ? '' : `float camFade = smoothstep(${kind === 'leaves' ? '2.2, 5.0' : kind === 'bark' ? '1.4, 3.6' : '0.5, 1.3'}, distance(vPixW, cameraPosition));
         if (camFade < 0.999 && camFade < bayer4(gl_FragCoord.xy)) discard;`}
       }`);
   };

@@ -1,19 +1,20 @@
 // Gamepad support (standard / Xbox-style mapping — what Steam Input presents for a Steam Controller).
 //
-// Left stick  move (camera-relative, character faces camera)   Right stick  camera
-// A           jump  · in menus: select                          B            back / close / cancel / clear target
-// X           interact (talk, loot, collect) or attack target   Y            target next enemy
-// RT LT       abilities 1, 2                                    D-pad        abilities 3-6 · in menus: navigate
-// RB          ability 7                                         LB + D-pad   Character / Bags / Map / Quest log
+// Left stick  move (camera-relative)                            Right stick  camera / aim
+// RT          attack (hold to charge a mage's bolt)             LT           block / ward (a late block parries)
+// RB          heavy attack                                      B            dodge (roll / blink) · in menus: back
+// A           jump  · in menus: select                          X            use: talk, loot, collect
+// D-pad       skills 1-4 · in menus: navigate                    Y / LB + A   skills 5 / 6
+// LB + D-pad  Character / Bags / Map / Quest log                LB + B       settings
 // Start       bags                                              Back         quest log · in menus: switch window
-// L3          autorun                                           R3           reset camera behind you
-import { G, useAbility, cycleTarget, setTarget, startAutoAttack, openLoot, startCollect, objectUsable, dist2d, err } from './sim/game.js';
+// L3          sprint (or autorun, held)                         R3           reset camera behind you
+import { G, useAbility, setTarget, openLoot, startCollect, objectUsable, dist2d, err } from './sim/game.js';
 import * as UI from './ui.js';
 import { CLASSES } from './sim/data.js';
 
 const B = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
-const ABILITY_BUTTONS = [B.RT, B.LT, B.UP, B.RIGHT, B.DOWN, B.LEFT, B.RB];
-export const PAD_LABELS = ['RT', 'LT', '↑', '→', '↓', '←', 'RB'];
+const ABILITY_BUTTONS = [B.UP, B.RIGHT, B.DOWN, B.LEFT, B.Y];
+export const PAD_LABELS = ['↑', '→', '↓', '←', 'Y', 'LB+A'];
 const DEADZONE = 0.2;
 const WIN_ORDER = ['deathWin', 'lootWin', 'npcWin', 'optWin', 'bagWin', 'charWin', 'questWin', 'profWin', 'helpWin', 'mapWin'];
 const FOCUSABLE = '.classCard, .btn, .npcOpt, .reward, .vItem, .lootItem, #bagGrid > .slot, .eqrow, .qlItem, .profHead, .recipe, .optTab, .optBtn, .optStep';
@@ -141,7 +142,8 @@ function activate() {
 }
 
 // ---------------- world interaction ----------------
-function interact() {
+/** Use whatever's nearest: talk, loot, collect (the E key and the X button). */
+export function interact() {
   const p = G.player; if (!p || p.dead) return;
   const t = G.target;
   if (t && t.kind === 'npc' && dist2d(p.pos, t.pos) <= 6) return UI.openNpc(t);
@@ -160,17 +162,12 @@ function interact() {
     else startCollect(best.o);
     return;
   }
-  if (t && t.kind === 'mob' && !t.dead) { startAutoAttack(); return; }
   err('Nothing to interact with');
 }
 
 function tryAbility(i) {
   const id = CLASSES[G.player.cls].abilities[i];
-  if (!id) return;
-  const p = G.player;
-  // queue presses made during the global cooldown / a cast so mashing feels responsive
-  if ((G.t < p.gcdEnd || p.cast) && !p.dead) { queued = { id, until: G.t + 0.6 }; return; }
-  useAbility(id);
+  if (id) useAbility(id);
 }
 
 // ---------------- per-frame poll ----------------
@@ -185,7 +182,7 @@ function updateDiag() {
 }
 export function pollGamepad() {
   updateDiag();
-  const out = { fwd: 0, strafe: 0, lookX: 0, lookY: 0, jump: false, moving: false, active: false };
+  const out = { fwd: 0, strafe: 0, lookX: 0, lookY: 0, jump: false, moving: false, active: false, attack: false, attackUp: false, heavy: false, block: false, dodge: false, sprint: false };
   const gp = getPad();
   if (!gp) { prev = []; return out; }
   const now = gp.buttons.map(b => !!b && (b.pressed || b.value > 0.5));
@@ -218,7 +215,14 @@ export function pollGamepad() {
     if (pressed(B.A)) activate();
     if (pressed(B.BACK)) { winCycle++; focusContainer = null; }
   } else {
-    if (pressed(B.A)) out.jump = true;
+    if (pressed(B.A) && !lb) out.jump = true;
+    if (lb && pressed(B.A)) tryAbility(5);
+    // combat
+    if (pressed(B.RT)) out.attack = true;
+    if (!now[B.RT] && prev[B.RT]) out.attackUp = true;
+    out.block = !!now[B.LT];
+    if (pressed(B.RB)) out.heavy = true;
+    out.sprint = !!now[B.L3];
     if (lb) {
       if (pressed(B.UP)) UI.toggleWindow('charWin');
       if (pressed(B.RIGHT)) UI.toggleWindow('bagWin');
@@ -231,22 +235,19 @@ export function pollGamepad() {
   ABILITY_BUTTONS.forEach((btn, i) => {
     const isDpad = btn >= B.UP;
     if (isDpad && (menu || lb)) return;
+    if (btn === B.Y && lb) return;
     if (pressed(btn)) tryAbility(i);
   });
-  if (queued) {
-    const p = G.player;
-    if (G.t > queued.until) queued = null;
-    else if (G.t >= p.gcdEnd && !p.cast) { const id = queued.id; queued = null; useAbility(id); }
-  }
   if (pressed(B.B)) {
     if (c && c.id !== 'deathWin') UI.toggleWindow(c.id, false);
-    else hooks.escape();
+    else if (lb) hooks.escape();
+    else out.dodge = true;
     winCycle = 0;
   }
   if (pressed(B.X)) interact();
-  if (pressed(B.Y)) { if (lb) UI.toggleWindow('profWin'); else cycleTarget(); }
+  if (pressed(B.Y) && lb) UI.toggleWindow('profWin');
   if (pressed(B.START)) UI.toggleWindow(lb ? 'charWin' : 'bagWin');
-  if (pressed(B.L3)) hooks.toggleAutorun();
+  if (pressed(B.L3) && lb) hooks.toggleAutorun();
   if (pressed(B.R3)) hooks.resetCamera();
   prev = now;
   return out;

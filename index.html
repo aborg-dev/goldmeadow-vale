@@ -55,6 +55,9 @@
 
   <div id="mmWrap"><div id="zoneName">Ashford</div><div id="mmRing"><canvas id="minimap" width="360" height="360"></canvas><div id="mmN">N</div></div><div id="coords"></div></div>
   <div id="eventPanel"></div>
+  <div id="crosshair"><div id="chargeRing"></div><i></i></div>
+  <div id="stamBar"><div></div></div>
+  <div id="clickHint">Click to fight · Esc frees the mouse</div>
   <div id="tracker"></div>
   <div id="chatLog" class="ia"></div>
   <input id="chatInput" class="ia" maxlength="120" placeholder="Say something... (/g for General, /wave, /dance)" autocomplete="off">
@@ -93,31 +96,32 @@
     <div class="btns"><button class="btn" id="optReset">Reset to defaults</button><span style="flex:1"></span><button class="btn" id="optDone">Done</button></div></div>
   <div id="helpWin" class="win ia"><span class="close" data-close="helpWin">×</span><h2>How to Play</h2>
     <table class="padhelp">
-      <tr><td>Left stick</td><td>Move (you face where the camera looks)</td></tr>
-      <tr><td>Right stick</td><td>Camera &nbsp;·&nbsp; <b>R3</b> reset camera &nbsp;·&nbsp; <b>L3</b> autorun</td></tr>
+      <tr><td>Left stick</td><td>Move &nbsp;·&nbsp; <b>L3</b> sprint (LB + L3 autorun)</td></tr>
+      <tr><td>Right stick</td><td>Camera and aim &nbsp;·&nbsp; <b>R3</b> reset camera</td></tr>
+      <tr><td>RT</td><td>Attack (mage: hold to charge a fireball)</td></tr>
+      <tr><td>LT</td><td>Block / ward: raise it just before a hit lands to <b>parry</b></td></tr>
+      <tr><td>RB</td><td>Heavy attack (mage: Frost Shard)</td></tr>
+      <tr><td>B</td><td>Dodge roll (mage: blink) · in menus: back · LB + B settings</td></tr>
       <tr><td>A</td><td>Jump &nbsp;·&nbsp; in menus: select</td></tr>
-      <tr><td>B</td><td>Back / close window · cancel cast · clear target</td></tr>
-      <tr><td>X</td><td>Interact: talk, loot, collect (or attack your target)</td></tr>
-      <tr><td>Y</td><td>Target next enemy</td></tr>
-      <tr><td>RT, LT, D-pad, RB</td><td>Abilities 1 – 7 (D-pad navigates when a window is open)</td></tr>
+      <tr><td>X</td><td>Use: talk, loot, collect</td></tr>
+      <tr><td>D-pad, Y, LB + A</td><td>Skills 1 – 6 (D-pad navigates when a window is open)</td></tr>
       <tr><td>LB + D-pad</td><td>↑ Character · → Bags · ↓ Map · ← Quest log · LB + Y Professions</td></tr>
       <tr><td>Start / Back</td><td>Bags / Quest log · Back switches between open windows</td></tr>
     </table>
     <table class="kbhelp">
-      <tr><td>W / S</td><td>Move forward / backward</td></tr>
-      <tr><td>A / D</td><td>Turn (strafe while holding right mouse)</td></tr>
-      <tr><td>Q / E</td><td>Strafe left / right</td></tr>
-      <tr><td>Space</td><td>Jump &nbsp;·&nbsp; <b>R</b> autorun</td></tr>
-      <tr><td>Left-drag</td><td>Rotate camera</td></tr>
-      <tr><td>Right-drag</td><td>Steer character with mouse (both buttons = run)</td></tr>
+      <tr><td>Click the game</td><td>Capture the mouse: it turns the camera, and the crosshair is where you attack (<b>Alt</b> or <b>Esc</b> frees it)</td></tr>
+      <tr><td>W A S D</td><td>Move &nbsp;·&nbsp; <b>Shift</b> sprint &nbsp;·&nbsp; <b>R</b> autorun</td></tr>
+      <tr><td>Left click</td><td>Attack: chain three for a combo (mage: a firebolt; hold to charge a fireball)</td></tr>
+      <tr><td>Right click (hold)</td><td>Block / ward. Raise it just before a hit lands to <b>parry</b>: the attacker is staggered and takes double damage</td></tr>
+      <tr><td>Middle click / F</td><td>Heavy attack: breaks shields and shells (mage: a piercing Frost Shard)</td></tr>
+      <tr><td>Ctrl, or Space while blocking</td><td>Dodge roll (mage: blink). You can't be hit for most of it</td></tr>
+      <tr><td>Space</td><td>Jump</td></tr>
+      <tr><td>E</td><td>Use: talk, loot, collect, chat (what's under the crosshair, or nearest)</td></tr>
+      <tr><td>1 – 6</td><td>Skills, aimed with the crosshair (more unlock as you level)</td></tr>
       <tr><td>Mouse wheel</td><td>Zoom</td></tr>
-      <tr><td>Left-click</td><td>Select target</td></tr>
-      <tr><td>Right-click</td><td>Attack enemy · Talk to NPC · Loot corpse · Collect object</td></tr>
-      <tr><td>Tab</td><td>Target nearest enemy &nbsp;·&nbsp; <b>F</b> start auto-attack</td></tr>
-      <tr><td>1 – 7</td><td>Use abilities (more unlock as you level)</td></tr>
       <tr><td>Enter</td><td>Chat with players nearby (/g General, /wave, /dance, /cheer)</td></tr>
       <tr><td>B / C / L / M / K</td><td>Bags / Character / Quest log / Map / Professions</td></tr>
-      <tr><td>Esc</td><td>Close windows · cancel cast · clear target</td></tr>
+      <tr><td>Esc</td><td>Free the mouse · close windows · cancel a cast</td></tr>
       <tr><td>O / Esc</td><td>Settings: graphics, sound, interface, controls (Esc opens them when there is nothing to close)</td></tr>
       <tr><td>G</td><td>Toggle graphics quality (bloom, grass, shadow detail)</td></tr>
       <tr><td>F3</td><td>Show FPS, frame time, draw calls and triangles</td></tr>

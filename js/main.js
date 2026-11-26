@@ -11,10 +11,11 @@ import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { initSky, updateSky, setTimeOfDay, setWeather, timeLabel } from './sky.js';
 import { FogPass, GradeShader } from './post.js';
 import {
-  G, createPlayer, spawnWorldUnits, updateGame, setTarget, startAutoAttack, openLoot, startCollect, useAbility, cycleTarget,
+  G, createPlayer, spawnWorldUnits, updateGame, setTarget, openLoot, startCollect, useAbility,
   interruptCast, saveGame, loadSave, deleteSave, err, objectUsable, dist2d, updateMarkers,
 } from './sim/game.js';
 import { initView, updateView, V } from './view.js';
+import { shakeOffset } from './view-combat.js';
 import * as UI from './ui.js';
 import { CLASSES, ZONE_NAME, CITY } from './sim/data.js';
 import { interactCitizen } from './sim/city.js';
@@ -24,7 +25,7 @@ import { setMuted, muted, sfx, updateAudio, setMusic, musicOn } from './audio.js
 import { svgIcon } from './icons.js';
 import { settings, setSetting, onSetting, applyPreset } from './settings.js';
 import { onPlayerChat, interactBot } from './sim/bots.js';
-import { initGamepad, pollGamepad, setUsingPad, isUsingPad } from './gamepad.js';
+import { initGamepad, pollGamepad, setUsingPad, isUsingPad, interact } from './gamepad.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -101,29 +102,43 @@ function render(t) {
 }
 
 // ---------------- input ----------------
+// Action combat (sim/combat.js): click the game to capture the mouse, which then turns the camera; the
+// crosshair is where you attack. Alt, Esc or opening a window frees the cursor.
 const keys = new Set();
-const mouse = { left: false, right: false, downX: 0, downY: 0, moved: 0, lastX: 0, lastY: 0, btn: -1 };
-const cam = { yaw: Math.PI, pitch: 0.32, dist: 13, targetDist: 13 };
+const mouse = { left: false, right: false, lastX: 0, lastY: 0 };
+const cam = { yaw: Math.PI, pitch: 0.28, dist: 7.5, targetDist: 7.5 };
+const press = { attack: false, attackUp: false, heavy: false, dodge: false, skill: null }; // one-frame presses
 let autorun = false, jumpQueued = false, started = false;
 
 function typing() { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA'); }
+const canvas = renderer.domElement;
+const locked = () => document.pointerLockElement === canvas;
+function lockMouse() {
+  if (locked() || UI.anyWindowOpen() || !started) return;
+  try { const r = canvas.requestPointerLock({ unadjustedMovement: true }); if (r && r.catch) r.catch(() => { try { canvas.requestPointerLock(); } catch (e) { /* no pointer lock here */ } }); } catch (e) { /* no pointer lock here */ }
+}
+function unlockMouse() { if (locked()) document.exitPointerLock(); }
+document.addEventListener('pointerlockchange', () => {
+  if (!locked()) { mouse.left = mouse.right = false; }
+  document.body.classList.toggle('aiming', locked());
+});
 
 addEventListener('keydown', (e) => {
   if (typing() || !started) return;
   const k = e.key.toLowerCase();
   if (k === 'enter' || k === '/') {
-    e.preventDefault(); keys.clear();
+    e.preventDefault(); keys.clear(); unlockMouse();
     const ci = $('chatInput'); ci.style.display = 'block'; ci.value = k === '/' ? '/' : ''; ci.focus();
     return;
   }
-  if (k === 'tab') { e.preventDefault(); cycleTarget(); return; }
-  if (e.repeat && !'wasdqe '.includes(k)) return;
+  if (k === 'tab' || k === 'alt') { e.preventDefault(); if (k === 'alt') unlockMouse(); return; }
+  if (e.repeat && !'wasd '.includes(k)) return;
   keys.add(k);
-  if (k === ' ') { jumpQueued = true; e.preventDefault(); }
-  if (k >= '1' && k <= '9') {
-    const id = CLASSES[G.player.cls].abilities[+k - 1];
-    if (id) useAbility(id);
-  }
+  if (k === ' ') { e.preventDefault(); if (mouse.right) press.dodge = true; else jumpQueued = true; }
+  if (k === 'control') press.dodge = true;
+  if (k >= '1' && k <= '9') { const id = CLASSES[G.player.cls].abilities[+k - 1]; if (id) press.skill = id; }
+  if (k === 'f') press.heavy = true;
+  if (k === 'e') interactAhead();
   if (k === 'w' || k === 's') autorun = false;
   if (k === 'r' || k === 'numlock') autorun = !autorun;
   if (k === 'b') UI.toggleWindow('bagWin');
@@ -132,103 +147,110 @@ addEventListener('keydown', (e) => {
   if (k === 'm') UI.toggleWindow('mapWin');
   if (k === 'k') UI.toggleWindow('profWin');
   if (k === 'h' || k === 'f1') { e.preventDefault(); UI.toggleWindow('helpWin'); }
-  if (k === 'f') { if (G.target && G.target.kind === 'mob' && !G.target.dead) startAutoAttack(); }
   if (k === 'escape') escapeAction();
   if (k === 'v') { setVoiceOn(!voiceOn); UI.chat(`Quest voices: ${voiceOn ? 'On' : 'Off'}`, 'sys'); }
   if (k === 'n') { setMusic(!musicOn); UI.chat(`Music: ${musicOn ? 'On' : 'Off'}`, 'sys'); }
   if (k === 'g') { applyPreset(hiQuality ? 'low' : 'high'); UI.chat(`Graphics quality: ${hiQuality ? 'High' : 'Low'}`, 'sys'); }
   if (k === 'o') UI.toggleWindow('optWin');
+  if (UI.anyWindowOpen()) unlockMouse();
 });
 addEventListener('keydown', () => setUsingPad(false), true);
 function escapeAction() {
   if (UI.closeAll()) return;
-  if (G.player.cast) { interruptCast('Cancelled'); return; }
-  if (G.target) { setTarget(null); return; }
+  if (G.player.cast && G.player.cast.id !== '_bolt') { interruptCast('Cancelled'); return; }
   UI.toggleWindow('optWin', true); // nothing left to close or cancel: open the settings
+  unlockMouse();
 }
 addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => { keys.clear(); mouse.left = mouse.right = false; });
 
-const canvas = renderer.domElement;
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('mousedown', (e) => {
   if (!started) return;
   if (document.activeElement) document.activeElement.blur?.();
-  if (e.button === 0) mouse.left = true;
+  if (e.button === 1) e.preventDefault();
+  if (!locked()) {
+    // the first click takes the mouse (with a window open, it closes them first)
+    if (UI.anyWindowOpen()) { if (!UI.closeAll()) return; }
+    lockMouse();
+    if (!fakeLock) return;
+  }
+  if (e.button === 0) { mouse.left = true; press.attack = true; }
+  if (e.button === 1) press.heavy = true;
   if (e.button === 2) mouse.right = true;
-  mouse.downX = mouse.lastX = e.clientX; mouse.downY = mouse.lastY = e.clientY; mouse.moved = 0; mouse.btn = e.button;
-});
-addEventListener('mousemove', (e) => {
-  if (!started) return;
-  const dx = e.clientX - mouse.lastX, dy = e.clientY - mouse.lastY;
-  mouse.lastX = e.clientX; mouse.lastY = e.clientY;
-  if (mouse.left || mouse.right) {
-    mouse.moved += Math.abs(dx) + Math.abs(dy);
-    if (mouse.moved > 4) {
-      const sp = settings.mouseSpeed, inv = settings.invertY ? -1 : 1;
-      cam.yaw -= dx * 0.006 * sp;
-      cam.pitch = Math.max(-0.35, Math.min(1.35, cam.pitch + dy * 0.005 * sp * inv));
-      canvas.style.cursor = 'none';
-    }
-  } else hoverPick(e);
 });
 addEventListener('mouseup', (e) => {
   if (!started) return;
-  const wasClick = mouse.moved <= 4 && e.target === canvas;
-  if (e.button === 0) mouse.left = false;
+  if (e.button === 0 && mouse.left) { mouse.left = false; press.attackUp = true; }
   if (e.button === 2) mouse.right = false;
-  if (!mouse.left && !mouse.right) canvas.style.cursor = '';
-  if (wasClick) clickPick(e, e.button);
 });
-canvas.addEventListener('wheel', (e) => { cam.targetDist = Math.max(2.5, Math.min(30, cam.targetDist * (e.deltaY > 0 ? 1.12 : 0.89))); }, { passive: true });
+addEventListener('mousemove', (e) => {
+  if (!started) return;
+  if (locked() || fakeLock) {
+    const sp = settings.mouseSpeed, inv = settings.invertY ? -1 : 1;
+    cam.yaw -= e.movementX * 0.0024 * sp;
+    cam.pitch = Math.max(-0.55, Math.min(1.25, cam.pitch + e.movementY * 0.0019 * sp * inv));
+  } else hoverPick(e);
+});
+canvas.addEventListener('wheel', (e) => { cam.targetDist = Math.max(2.5, Math.min(24, cam.targetDist * (e.deltaY > 0 ? 1.12 : 0.89))); }, { passive: true });
+// tests and machines without pointer lock: window.__fakeLock = true makes the mouse act captured
+let fakeLock = false;
+Object.defineProperty(window, '__fakeLock', { set(v) { fakeLock = !!v; document.body.classList.toggle('aiming', fakeLock); }, get() { return fakeLock; } });
 
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-function pick(e) {
-  ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+function pickAt(x, y) {
+  ndc.set(x, y);
   ray.setFromCamera(ndc, camera);
   const hits = ray.intersectObjects(V.pickables.filter(h => h.parent && isVisible(h.parent)), false);
   for (const h of hits) {
-    const u = h.object.userData.unit; if (u && u !== G.player) return { unit: u };
-    const o = h.object.userData.object; if (o) return { object: o };
+    const u = h.object.userData.unit; if (u && u !== G.player) return { unit: u, dist: h.distance, point: h.point };
+    const o = h.object.userData.object; if (o) return { object: o, dist: h.distance, point: h.point };
   }
   return null;
 }
+const pick = (e) => pickAt(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
 function isVisible(o) { while (o) { if (!o.visible) return false; o = o.parent; } return true; }
 let hoverT = 0, nodeTipShown = false;
 function hoverPick(e) {
   const now = performance.now(); if (now - hoverT < 80) return; hoverT = now;
   const h = pick(e);
-  let c = '';
-  if (h && h.unit) {
-    const u = h.unit;
-    if (u.kind === 'npc' || u.kind === 'citizen') c = 'help';
-    else if (u.kind === 'mob') c = u.dead ? (u.loot ? 'grab' : '') : 'crosshair';
-  } else if (h && h.object && objectUsable(h.object)) c = 'grab';
-  canvas.style.cursor = c;
-  // tooltips for herb and ore nodes
+  canvas.style.cursor = '';
   if (h && h.object && h.object.kind === 'node') { UI.showTip(UI.nodeTip(h.object), e); nodeTipShown = true; }
   else if (nodeTipShown) { UI.hideTip(); nodeTipShown = false; }
 }
-function clickPick(e, button) {
-  const h = pick(e);
-  const p = G.player;
-  if (!h) return;
-  if (h.object) { if (button === 2) startCollect(h.object); return; }
-  const u = h.unit;
-  setTarget(u);
-  if (button !== 2) return;
-  if (u.kind === 'npc') {
-    if (dist2d(p.pos, u.pos) > 6) return err('You are too far away');
-    UI.openNpc(u);
-  } else if (u.kind === 'bot') {
-    interactBot(u);
-  } else if (u.kind === 'citizen') {
-    if (dist2d(p.pos, u.pos) > 7) return err('You are too far away');
-    interactCitizen(u);
-  } else if (u.kind === 'mob') {
-    if (u.dead) { if (u.loot) openLoot(u); }
-    else startAutoAttack();
+/** E: use what's under the crosshair if it's close, otherwise whatever's nearest. */
+function interactAhead() {
+  const p = G.player; if (!p || p.dead) return;
+  const h = pickAt(0, 0);
+  if (h && h.unit) {
+    const u = h.unit, d = dist2d(p.pos, u.pos);
+    if (u.kind === 'npc' && d <= 6) { setTarget(u); return UI.openNpc(u); }
+    if (u.kind === 'bot' && d <= 8) return interactBot(u);
+    if (u.kind === 'citizen' && d <= 7) { setTarget(u); return interactCitizen(u); }
+    if (u.kind === 'mob' && u.dead && u.loot && d <= 6) return openLoot(u);
   }
+  if (h && h.object && objectUsable(h.object) && dist2d(p.pos, h.object.pos) <= 5) return startCollect(h.object);
+  // nearest citizen to chat to, if no one more important is around
+  const c = (G.citizens || []).filter(c => c.role !== 'guard' && dist2d(c.pos, p.pos) < 3.5).sort((a, b) => dist2d(a.pos, p.pos) - dist2d(b.pos, p.pos))[0];
+  const npcNear = G.npcs.some(n => dist2d(n.pos, p.pos) < 6) || G.mobs.some(m => m.dead && m.loot && dist2d(m.pos, p.pos) < 6);
+  if (c && !npcNear) return interactCitizen(c);
+  interact();
+}
+/** The crosshair: what it's on (a creature, the ground) and where that is. */
+const _aimO = new THREE.Vector3(), _aimD = new THREE.Vector3();
+function aimPoint() {
+  ndc.set(0, 0); ray.setFromCamera(ndc, camera);
+  _aimO.copy(ray.ray.origin); _aimD.copy(ray.ray.direction);
+  const skip = cam.dist + 0.5;
+  const mobs = V.pickables.filter(h => h.parent && h.userData.unit && h.userData.unit.kind === 'mob' && !h.userData.unit.dead && isVisible(h.parent));
+  const hit = ray.intersectObjects(mobs, false).find(h => h.distance > skip * 0.6 && h.distance < 90);
+  if (hit) { G.hovered = hit.object.userData.unit; return hit.point.clone(); }
+  G.hovered = null;
+  for (let t = skip; t < 90; t += 0.8) {
+    const x = _aimO.x + _aimD.x * t, y = _aimO.y + _aimD.y * t, z = _aimO.z + _aimD.z * t;
+    if (y < heightAt(x, z)) return new THREE.Vector3(x, heightAt(x, z), z);
+  }
+  return _aimO.clone().addScaledVector(_aimD, 90);
 }
 
 /** /time <hour> and /weather clear|cloudy|rain|storm: handy for admiring the sky. */
@@ -251,14 +273,11 @@ $('chatInput').addEventListener('keydown', (e) => {
 
 // ---------------- camera ----------------
 const camTarget = new THREE.Vector3(), _camWant = new THREE.Vector3();
-function updateCamera(dt, playerTurning, moving, freeLook) {
+const SHOULDER = 0.85; // the camera sits a little to the right, so the crosshair isn't on your back
+function updateCamera(dt) {
   const p = G.player;
-  if (!mouse.left && (moving || playerTurning) && !mouse.right && !freeLook) {
-    let d = p.yaw - cam.yaw; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
-    cam.yaw += d * Math.min(1, dt * (playerTurning ? 12 : 3));
-  }
   cam.dist += (cam.targetDist - cam.dist) * Math.min(1, dt * 10);
-  camTarget.set(p.pos.x, p.pos.y + 1.9, p.pos.z);
+  camTarget.set(p.pos.x - Math.cos(cam.yaw) * SHOULDER, p.pos.y + 1.75, p.pos.z + Math.sin(cam.yaw) * SHOULDER);
   // indoors: the house's upper floor and roof hide, and the camera closes in and looks down into the room
   const indoors = setInside(houseAt(p.pos.x, p.pos.z), p.pos.y);
   cam.inK = (cam.inK || 0) + ((indoors ? 1 : 0) - (cam.inK || 0)) * Math.min(1, dt * 5);
@@ -277,6 +296,7 @@ function updateCamera(dt, playerTurning, moving, freeLook) {
   if (y < gh) y = gh;
   camera.position.set(x, y, z);
   camera.lookAt(camTarget);
+  camera.position.add(shakeOffset(dt)); // hits and parries jolt it a little (view-combat.js)
 }
 
 // ---------------- character creation ----------------
@@ -342,7 +362,7 @@ initGamepad({
   started: () => started,
   escape: () => escapeAction(),
   toggleAutorun: () => { autorun = !autorun; },
-  resetCamera: () => { cam.yaw = G.player.yaw; cam.pitch = 0.32; },
+  resetCamera: () => { cam.yaw = G.player.yaw; cam.pitch = 0.28; },
 });
 
 let last = performance.now(), saveTimer = 0, previewT = 0;
@@ -385,32 +405,35 @@ function frame(now) {
     return;
   }
   const p = G.player;
-  const both = mouse.left && mouse.right;
-  let fwd = 0, strafe = 0, turn = 0;
-  if (keys.has('w') || keys.has('arrowup') || both) fwd += 1;
+  let fwd = 0, strafe = 0;
+  if (keys.has('w') || keys.has('arrowup')) fwd += 1;
   if (keys.has('s') || keys.has('arrowdown')) fwd -= 1;
-  if (keys.has('q')) strafe -= 1;
-  if (keys.has('e')) strafe += 1;
-  const left = keys.has('a') || keys.has('arrowleft'), right = keys.has('d') || keys.has('arrowright');
-  if (mouse.right) { if (left) strafe -= 1; if (right) strafe += 1; }
-  else { if (left) turn += 1; if (right) turn -= 1; }
-  // gamepad: camera-relative movement, the character faces where the camera looks
+  if (keys.has('a') || keys.has('arrowleft')) strafe -= 1;
+  if (keys.has('d') || keys.has('arrowright')) strafe += 1;
   if (pad.lookX || pad.lookY) {
     const sp = settings.padSpeed, inv = settings.invertY ? -1 : 1;
     cam.yaw -= pad.lookX * dt * 2.8 * sp;
-    cam.pitch = Math.max(-0.35, Math.min(1.35, cam.pitch + pad.lookY * dt * 1.7 * sp * inv));
+    cam.pitch = Math.max(-0.55, Math.min(1.25, cam.pitch + pad.lookY * dt * 1.7 * sp * inv));
   }
   if (pad.moving) { fwd = pad.fwd; strafe = pad.strafe; }
   if (pad.jump) jumpQueued = true;
-  strafe = Math.max(-1, Math.min(1, strafe));
   if (fwd < 0 || (fwd > 0 && !pad.moving)) autorun = false;
-  const padSteer = pad.moving || (autorun && isUsingPad());
-  const input = { fwd, strafe, turn, jump: jumpQueued || keys.has(' '), steer: mouse.right && mouse.moved > 4 || mouse.right && (fwd || strafe) || padSteer, camYaw: cam.yaw, autorun };
+  // where the crosshair is: melee swings toward it, spells fly to it
+  const at = aimPoint();
+  const far = Math.hypot(at.x - p.pos.x, at.z - p.pos.z) > 3;
+  const input = {
+    fwd, strafe, jump: jumpQueued, autorun, sprint: keys.has('shift') || pad.sprint,
+    camYaw: cam.yaw, aimYaw: far ? Math.atan2(at.x - p.pos.x, at.z - p.pos.z) : cam.yaw, aimPoint: at,
+    attack: press.attack || pad.attack, attackUp: press.attackUp || pad.attackUp, heavy: press.heavy || pad.heavy,
+    dodge: press.dodge || pad.dodge, block: mouse.right || pad.block, skill: press.skill,
+  };
+  Object.assign(press, { attack: false, attackUp: false, heavy: false, dodge: false, skill: null });
   jumpQueued = false;
-  if (UI.anyWindowOpen() && document.activeElement && document.activeElement.tagName === 'INPUT') { input.fwd = input.strafe = input.turn = 0; }
+  if (UI.anyWindowOpen() && document.activeElement && document.activeElement.tagName === 'INPUT') { input.fwd = input.strafe = 0; }
+  if (G.hovered && !G.hovered.dead) { if (G.target !== G.hovered) setTarget(G.hovered); G.targetUntil = G.t + 4; }
   updateGame(dt, input);
   updateView(dt);
-  updateCamera(dt, turn !== 0, p.moving, !!(pad.lookX || pad.lookY) || padSteer);
+  updateCamera(dt);
   UI.updateUI(camera, dt);
   // close NPC window when walking away
   if (G.npcOpen && dist2d(G.npcOpen.pos, p.pos) > 8) UI.toggleWindow('npcWin', false);
