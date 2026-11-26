@@ -2,7 +2,7 @@
 // plus the street graph that citizens and bots use to find their way around the walls.
 // (The purely decorative life of the city, pigeons, fountain, bells and fireworks, is in js/view-city.js.)
 import * as THREE from 'three';
-import { CITY, cp, LANDMARKS, CITY_LINES as LINES, GUARD_GREET } from './data.js';
+import { CITY, cp, cd, STREETS, LANDMARKS, CITY_LINES as LINES, GUARD_GREET } from './data.js';
 import { heightAt } from './terrain.js';
 import { G, addUnit, dist2d, turnTo } from './game.js';
 import { emit } from './events.js';
@@ -11,18 +11,7 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
 // ---------------- street graph (city-local coordinates) ----------------
-const N = {
-  GO: [0, 72], G0: [0, 52], A1: [0, 40], A2: [0, 29],
-  PS: [0, 19], PSE: [13.4, 13.4], PE: [19, 0], PNE: [13.4, -13.4], PN: [0, -19], PNW: [-13.4, -13.4], PW: [-19, 0], PSW: [-13.4, 13.4],
-  CAT: [24, 0], SPI: [-28, 0], KEEP: [0, -25], TAV: [8, 25], YARD: [-5, 24], YI: [-13, 23.5],
-  PARK: [22, -22], PARK2: [30, -24], OQ1: [-15, -19], OQ2: [-19, -22], UC: [-25, -27],
-};
-const E = [
-  ['GO', 'G0'], ['G0', 'A1'], ['A1', 'A2'], ['A2', 'PS'],
-  ['PS', 'PSE'], ['PSE', 'PE'], ['PE', 'PNE'], ['PNE', 'PN'], ['PN', 'PNW'], ['PNW', 'PW'], ['PW', 'PSW'], ['PSW', 'PS'],
-  ['PE', 'CAT'], ['PW', 'SPI'], ['PN', 'KEEP'], ['PSE', 'TAV'], ['A2', 'TAV'], ['A2', 'YARD'], ['PSW', 'YARD'], ['YARD', 'YI'],
-  ['PNE', 'PARK'], ['PARK', 'PARK2'], ['PNW', 'OQ1'], ['OQ1', 'OQ2'], ['OQ2', 'UC'],
-];
+const { N, E } = STREETS;
 const adj = {};
 for (const k in N) adj[k] = [];
 for (const [a, b] of E) { adj[a].push(b); adj[b].push(a); }
@@ -36,7 +25,7 @@ function nearestNode(x, z, allowOutside = false) {
   return best;
 }
 function path(a, b) {
-  // Dijkstra over a ~25-node graph
+  // Dijkstra over the ~60-node street graph
   const dist = {}, prev = {}, todo = new Set(Object.keys(N));
   for (const k in N) dist[k] = Infinity;
   dist[a] = 0;
@@ -108,24 +97,26 @@ function addPerson(kind, at, o = {}) {
   addUnit(c);
   return c;
 }
-const nodeKeys = Object.keys(N).filter(k => k !== 'GO' && k !== 'UC' && k !== 'OQ2');
+const nodeKeys = Object.keys(N).filter(k => !STREETS.noWander.includes(k));
 
 export function spawnCity() {
   if (initialized) return;
   initialized = true;
   G.citizens = citizens;
   // citizens wandering the streets
-  for (let i = 0; i < 26; i++) { const k = pick(nodeKeys); addPerson('citizen', { x: W[k].x + rand(-2, 2), z: W[k].z + rand(-2, 2) }, { node: k }); }
-  // guards: two at the gate, two at the keep, patrols on the plaza ring and avenue
-  for (const [lx, lz, yaw] of [[-3.6, 56, 0], [3.6, 56, 0], [-4.5, -30, 0], [4.5, -30, 0], [4, 30, -Math.PI / 2]]) {
-    const [x, z] = cp(lx, lz); const g = addPerson('guard', { x, z }, { anchor: { x, z, yaw } }); g.yaw = yaw;
+  for (let i = 0; i < 60; i++) { const k = pick(nodeKeys); addPerson('citizen', { x: W[k].x + rand(-2, 2), z: W[k].z + rand(-2, 2) }, { node: k }); }
+  // guards: two at the gate, two at the keep, one on the avenue, patrols on the plaza, the avenue and the ring road
+  for (const [d, lx, lz, yaw] of [['gate', -3.6, 56, 0], ['gate', 3.6, 56, 0], ['keep', -4.5, -30, 0], ['keep', 4.5, -30, 0], ['avenue', 4, 30, -Math.PI / 2], ['cathedral', 24, -5, -Math.PI / 2], ['spire', -27, -5, Math.PI / 2]]) {
+    const [x, z] = cd(d, lx, lz); const g = addPerson('guard', { x, z }, { anchor: { x, z, yaw } }); g.yaw = yaw;
   }
   const ring = ['PS', 'PSE', 'PE', 'PNE', 'PN', 'PNW', 'PW', 'PSW'];
-  for (let i = 0; i < 3; i++) addPerson('guard', W[ring[i * 3]], { loop: i === 2 ? ['G0', 'A1', 'A2', 'PS', 'A2', 'A1'] : (i ? ring.slice().reverse() : ring), node: ring[i * 3] });
+  const outer = []; for (let k = 0; k < 16; k++) outer.push(k === 4 ? 'A0' : 'O' + k);
+  const routes = [ring, ring.slice().reverse(), ['G0', 'A0', 'A1', 'A2', 'IS', 'PS', 'IS', 'A2', 'A1', 'A0'], outer, outer.slice().reverse(), ['IS', 'ISE', 'IE', 'INE', 'IN', 'INW', 'IW', 'ISW']];
+  for (const r of routes) addPerson('guard', W[r[0]], { loop: r, node: r[0] });
   // children chasing each other around the fountain
   for (let i = 0; i < 4; i++) { const a = i * 1.6; const c = addPerson('kid', { x: CITY.x + Math.cos(a) * 7, z: CITY.z + Math.sin(a) * 7 }); c.tagAng = a; c.tagSp = rand(0.5, 0.8) * (i % 2 ? 1 : -1); c.tagR = rand(6.2, 8); }
   // a bard playing on the tavern patio
-  { const [x, z] = cp(12.5, 22.5); const b = addPerson('bard', { x, z }, { anchor: { x, z, yaw: -Math.PI / 2 } }); b.yaw = -Math.PI / 2; G.bard = b; }
+  { const [x, z] = cd('tavern', 12.5, 22.5); const b = addPerson('bard', { x, z }, { anchor: { x, z, yaw: -Math.PI / 2 } }); b.yaw = -Math.PI / 2; G.bard = b; }
 }
 
 function say(c, text) {

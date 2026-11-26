@@ -2,21 +2,70 @@
 
 export const MAX_LEVEL = 10;
 
+// ---------- the world's extent ----------
+/** The vale is a 1400 x 900 yard rectangle (about three minutes' run east to west). */
+export const WORLD = { x0: -700, x1: 700, z0: -560, z1: 340 };
+/**
+ * Where each area sits. Content inside an area is written in the area's original coordinates and
+ * placed with zp(area, x, z), so moving an area is a one-line change.
+ */
+export const ZONES = {
+  ashford: [0, 0], greywood: [-260, 0], farms: [190, 30], bandits: [340, 10], lake: [0, 20], quarry: [270, -150], hideout: [-300, 40],
+};
+export const zp = (zone, x, z) => [x + ZONES[zone][0], z + ZONES[zone][1]];
+
 // ---------- Valcrest, the capital (north of Ashford) ----------
-export const CITY = { x: 10, z: -172, r: 60, ground: 8, name: 'Valcrest' };
+export const CITY = { x: 0, z: -340, r: 180, ground: 8, name: 'Valcrest' };
 /** city-local (east, south) offsets -> world [x, z] */
 export const cp = (x, z) => [CITY.x + x, CITY.z + z];
+/**
+ * The city's districts. Each landmark's surroundings are written in the coordinates of the old,
+ * compact city (OLD) and moved as a block to the district's place in the big city (DISTRICTS) by
+ * cd(district, x, z).
+ */
+const OLD = { plaza: [0, 0], cathedral: [42, 0], spire: [-40, 0], keep: [0, -42], tavern: [22, 26], yard: [-18, 24], avenue: [0, 35], gate: [0, 52], undercroft: [-26, -28], garden: [26, -26] };
+export const DISTRICTS = { plaza: [0, 0], cathedral: [107, 0], spire: [-105, 0], keep: [0, -120], tavern: [75, 80], yard: [-80, 85], avenue: [0, 120], gate: [0, 172], undercroft: [-95, -95], garden: [95, -95] };
+export const cd = (d, x, z) => cp(DISTRICTS[d][0] + x - OLD[d][0], DISTRICTS[d][1] + z - OLD[d][1]);
+export const cdl = (d, x, z) => [DISTRICTS[d][0] + x - OLD[d][0], DISTRICTS[d][1] + z - OLD[d][1]]; // city-local
+/**
+ * Valcrest's streets (city-local nodes and the streets between them). Citizens and bots walk them,
+ * the ground is paved along them, and houses are built facing them.
+ */
+export const STREETS = (() => {
+  const N = {
+    GO: [0, 196], G0: [0, 166], A0: [0, 150], A1: [0, 125], A2: [0, 95], IS: [0, 70],
+    PS: [0, 32], PSE: [22.6, 22.6], PE: [32, 0], PNE: [22.6, -22.6], PN: [0, -32], PNW: [-22.6, -22.6], PW: [-32, 0], PSW: [-22.6, 22.6],
+    ISE: [50, 50], IE: [70, 0], INE: [50, -50], IN: [0, -70], INW: [-50, -50], IW: [-70, 0], ISW: [-50, 50],
+    CAT: [84, 0], SPI: [-90, 0], KEEP: [0, -100], TAV: [56, 72], YARD: [-62, 85], YI: cdl('yard', -13, 23.5),
+    OQ1: [-80, -82], OQ2: cdl('undercroft', -19, -22), UC: cdl('undercroft', -25, -27), PARK: [84, -84], PARK2: [100, -86],
+  };
+  // the outer ring road, 150 yards out; its south point is the main avenue (A0)
+  for (let k = 0; k < 16; k++) if (k !== 4) { const a = k / 16 * Math.PI * 2; N['O' + k] = [+(Math.cos(a) * 150).toFixed(1), +(Math.sin(a) * 150).toFixed(1)]; }
+  const ring = (k) => (k === 4 ? 'A0' : 'O' + k);
+  const E = [
+    ['GO', 'G0'], ['G0', 'A0'], ['A0', 'A1'], ['A1', 'A2'], ['A2', 'IS'], ['IS', 'PS'],
+    ['PS', 'PSE'], ['PSE', 'PE'], ['PE', 'PNE'], ['PNE', 'PN'], ['PN', 'PNW'], ['PNW', 'PW'], ['PW', 'PSW'], ['PSW', 'PS'],
+    ['PE', 'IE'], ['PN', 'IN'], ['PW', 'IW'], ['PSE', 'ISE'], ['PNE', 'INE'], ['PNW', 'INW'], ['PSW', 'ISW'],
+    ['IS', 'ISE'], ['ISE', 'IE'], ['IE', 'INE'], ['INE', 'IN'], ['IN', 'INW'], ['INW', 'IW'], ['IW', 'ISW'], ['ISW', 'IS'],
+    ['IE', 'CAT'], ['IW', 'SPI'], ['IN', 'KEEP'], ['ISE', 'TAV'], ['ISW', 'YARD'], ['YARD', 'YI'], ['INW', 'OQ1'], ['OQ1', 'OQ2'], ['OQ2', 'UC'], ['INE', 'PARK'], ['PARK', 'PARK2'],
+    ['IE', 'O1'], ['IE', 'O15'], ['ISE', 'O3'], ['ISW', 'O5'], ['IW', 'O7'], ['IW', 'O9'], ['INW', 'O11'], ['INE', 'O13'], ['A1', 'O3'], ['A1', 'O5'],
+  ];
+  for (let k = 0; k < 16; k++) E.push([ring(k), ring((k + 1) % 16)]);
+  // the main avenue and the plaza ring are wider than side streets
+  const wide = new Set(['GO|G0', 'G0|A0', 'A0|A1', 'A1|A2', 'A2|IS', 'IS|PS', 'PE|IE', 'PN|IN', 'PW|IW']);
+  return { N, E, width: ([a, b]) => (wide.has(a + '|' + b) ? 5.5 : 3.6), noWander: ['GO', 'UC', 'OQ2', 'YI'] };
+})();
 /** Notable places: used by guards for directions, the city tour quest, and the map. */
 export const LANDMARKS = {
-  plaza: { name: 'Crown Plaza', desc: 'the fountain square at the heart of the city', pos: cp(0, 0), r: 14 },
-  cathedral: { name: 'Cathedral of the Dawn', desc: 'the great cathedral in the eastern district', pos: cp(26, 0), r: 9 },
-  spire: { name: 'Spire of Stars', desc: 'the mage tower in the western district', pos: cp(-30, 0), r: 9 },
-  keep: { name: 'Regent\'s Keep', desc: 'the keep atop the northern hill', pos: cp(0, -27), r: 8 },
-  tavern: { name: 'The Copper Kettle', desc: 'the tavern southeast of the plaza', pos: cp(12, 24), r: 8 },
-  yard: { name: 'Training Yard', desc: 'the barracks yard southwest of the plaza', pos: cp(-17, 24), r: 9 },
-  undercroft: { name: 'The Undercroft', desc: 'the sunken cellars of the Old Quarter, northwest', pos: cp(-26, -28), r: 9 },
-  park: { name: 'Queen\'s Garden', desc: 'the gardens in the northeast', pos: cp(26, -26), r: 11 },
-  gate: { name: 'South Gate', desc: 'the main gate, where the road to Ashford begins', pos: cp(0, 52), r: 8 },
+  plaza: { name: 'Crown Plaza', desc: 'the fountain square at the heart of the city', pos: cp(0, 0), r: 24 },
+  cathedral: { name: 'Cathedral of the Dawn', desc: 'the great cathedral in the eastern district', pos: cd('cathedral', 26, 0), r: 10 },
+  spire: { name: 'Spire of Stars', desc: 'the mage tower in the western district', pos: cd('spire', -30, 0), r: 10 },
+  keep: { name: 'Regent\'s Keep', desc: 'the keep atop the northern hill', pos: cd('keep', 0, -27), r: 10 },
+  tavern: { name: 'The Copper Kettle', desc: 'the tavern in the trade district, southeast of the plaza', pos: cd('tavern', 12, 24), r: 9 },
+  yard: { name: 'Training Yard', desc: 'the barracks yard in the southwest', pos: cd('yard', -17, 24), r: 10 },
+  undercroft: { name: 'The Undercroft', desc: 'the sunken cellars of the Old Quarter, northwest', pos: cd('undercroft', -26, -28), r: 10 },
+  park: { name: 'Queen\'s Garden', desc: 'the gardens in the northeast', pos: cd('garden', 26, -26), r: 12 },
+  gate: { name: 'South Gate', desc: 'the main gate, where the road to Ashford begins', pos: cd('gate', 0, 52), r: 10 },
 };
 // XP needed to go from level i to i+1 (index = current level)
 export const XP_TABLE = [0, 250, 550, 900, 1300, 1750, 2250, 2800, 3400, 4000, 0];
@@ -226,37 +275,54 @@ export const MOBS = {
   vex: { name: 'Vex the Redmask', lv: [9, 9], elite: true, boss: true, model: 'human', colors: { shirt: 0x220a0a, pants: 0x151010, mask: 0xdd1111, skin: 0xd9a77f, cape: 0x8a0a0a }, weapon: 'dagger', scale: 1.2, radius: 0.8, junk: ['dull_coin'], humanoid: true, aggro: 1, atkSpeed: 1.6, special: { name: 'Poisoned Blade', cd: 10, dot: 1.2 }, drops: ['vex_blade', 'vex_wand'], respawn: 120 },
   rat: { name: 'Undercroft Rat', lv: [3, 4], model: 'rat', color: 0x6a5e52, scale: 1, radius: 0.5, wander: 2.5, junk: ['torn_cloth'], beast: true, aggro: 0.6, atkSpeed: 1.6 },
   fennic: { name: 'Fennic the Quick', lv: [6, 6], boss: true, rareMob: true, model: 'human', colors: { shirt: 0x3a2a4a, pants: 0x221a2a, mask: 0x6a2a8a, skin: 0xd9a77f, cape: 0x4a2a5a }, weapon: 'dagger', radius: 0.6, junk: ['dull_coin'], humanoid: true, aggro: 1, atkSpeed: 1.5, special: { name: 'Dirty Trick', cd: 9, dot: 1.0 }, respawn: 60 },
+  // the new wilds: familiar creatures, local breeds
+  tusker: { name: 'Sunmeadow Tusker', lv: [3, 5], model: 'boar', color: 0x8a6a3a, scale: 1.1, radius: 1.05, junk: ['boar_tusk'], beast: true, aggro: 0.7 },
+  hollow_rat: { name: 'Hollow Rat', lv: [3, 5], model: 'rat', color: 0x4a5a3a, scale: 1.5, radius: 0.7, junk: ['torn_cloth'], beast: true, aggro: 0.8, atkSpeed: 1.7 },
+  scavenger: { name: 'Thornwick Scavenger', lv: [4, 6], model: 'human', colors: { shirt: 0x5a4a32, pants: 0x3a3226, skin: 0xc8946c, hat: 0x4a3a26 }, weapon: 'club', radius: 0.6, junk: ['torn_cloth', 'dull_coin'], humanoid: true, aggro: 1 },
+  stalker: { name: 'Pinewatch Stalker', lv: [5, 7], model: 'wolf', color: 0x8a8478, scale: 1.12, radius: 1.0, junk: ['wolf_fang'], beast: true, aggro: 1.1 },
+  scout: { name: 'Rustclaw Scout', lv: [6, 8], model: 'goblin', colors: { skin: 0x7aa04a, shirt: 0x4a5a2a, pants: 0x3a3022 }, weapon: 'dagger', radius: 0.55, junk: ['rusty_gear'], humanoid: true, aggro: 1 },
+  prowler: { name: 'Barrow Prowler', lv: [7, 9], model: 'wolf', color: 0x3a3a46, scale: 1.25, radius: 1.1, junk: ['wolf_fang'], beast: true, aggro: 1.1 },
   dummy: { name: 'Training Dummy', lv: [5, 5], model: 'dummy', dummy: true, boss: true, radius: 0.6, aggro: 0 },
 };
 
 // Spawn groups: type, center, radius, count
 export const SPAWNS = [
-  { type: 'wolf', c: [-95, -40], r: 32, n: 6 },
-  { type: 'wolf', c: [-140, 10], r: 38, n: 7 },
-  { type: 'wolf_old', c: [-185, -45], r: 30, n: 6 },
-  { type: 'boar', c: [85, 85], r: 30, n: 7 },
-  { type: 'boar', c: [160, 95], r: 30, n: 6 },
-  { type: 'thug', c: [190, 20], r: 20, n: 7 },
-  { type: 'cutpurse', c: [185, -25], r: 20, n: 6 },
-  { type: 'crawler', c: [10, 175], r: 55, n: 12, shore: true },
-  { type: 'goblin', c: [160, -160], r: 28, n: 9 },
-  { type: 'geomancer', c: [165, -170], r: 22, n: 5 },
-  { type: 'grizzik', c: [168, -178], r: 0, n: 1 },
-  { type: 'enforcer', c: [-160, 160], r: 22, n: 8 },
-  { type: 'vex', c: [-172, 175], r: 0, n: 1 },
-  { type: 'rat', c: cp(-26, -28), r: 5, n: 8 },
-  { type: 'fennic', c: cp(-30, -34), r: 0, n: 1 },
-  { type: 'dummy', c: cp(-24, 20), r: 0, n: 1 },
-  { type: 'dummy', c: cp(-19, 20), r: 0, n: 1 },
-  { type: 'dummy', c: cp(-14, 20), r: 0, n: 1 },
-  { type: 'dummy', c: cp(-24, 26), r: 0, n: 1 },
+  { type: 'wolf', c: zp('greywood', -95, -40), r: 32, n: 6 },
+  { type: 'wolf', c: zp('greywood', -140, 10), r: 38, n: 7 },
+  { type: 'wolf', c: [-150, -40], r: 34, n: 5 }, // strays along the west road
+  { type: 'wolf_old', c: zp('greywood', -185, -45), r: 30, n: 6 },
+  { type: 'boar', c: zp('farms', 85, 85), r: 30, n: 7 },
+  { type: 'boar', c: zp('farms', 160, 95), r: 30, n: 6 },
+  { type: 'boar', c: [120, 60], r: 30, n: 5 }, // between Ashford and the farms
+  { type: 'thug', c: zp('bandits', 190, 20), r: 20, n: 7 },
+  { type: 'cutpurse', c: zp('bandits', 185, -25), r: 20, n: 6 },
+  { type: 'crawler', c: zp('lake', 10, 175), r: 55, n: 12, shore: true },
+  { type: 'goblin', c: zp('quarry', 160, -160), r: 28, n: 9 },
+  { type: 'geomancer', c: zp('quarry', 165, -170), r: 22, n: 5 },
+  { type: 'grizzik', c: zp('quarry', 168, -178), r: 0, n: 1 },
+  { type: 'enforcer', c: zp('hideout', -160, 160), r: 22, n: 8 },
+  { type: 'vex', c: zp('hideout', -172, 175), r: 0, n: 1 },
+  // the new wilds
+  { type: 'tusker', c: [210, 220], r: 60, n: 9 },
+  { type: 'hollow_rat', c: [-230, 190], r: 48, n: 9 },
+  { type: 'scavenger', c: [205, -130], r: 26, n: 7 },
+  { type: 'stalker', c: [-380, -330], r: 70, n: 9 },
+  { type: 'scout', c: [590, -250], r: 55, n: 8 },
+  { type: 'prowler', c: [-590, -60], r: 62, n: 9 },
+  // the city
+  { type: 'rat', c: cd('undercroft', -26, -28), r: 5, n: 8 },
+  { type: 'fennic', c: cd('undercroft', -30, -34), r: 0, n: 1 },
+  { type: 'dummy', c: cd('yard', -24, 20), r: 0, n: 1 },
+  { type: 'dummy', c: cd('yard', -19, 20), r: 0, n: 1 },
+  { type: 'dummy', c: cd('yard', -14, 20), r: 0, n: 1 },
+  { type: 'dummy', c: cd('yard', -24, 26), r: 0, n: 1 },
 ];
 
 // Ground objects (clickable quest items)
 export const OBJECT_SPAWNS = [
-  { item: 'grain_sack', quest: 'q_grain', name: 'Sack of Grain', pts: [[184, 12], [196, 26], [178, 30], [200, 10], [190, 38], [172, 16], [205, 30], [183, 2]] },
-  { item: 'lost_pick', quest: 'q_picks', name: "Dunstan's Pick", pts: [[150, -150], [172, -150], [148, -172], [160, -185], [178, -165], [142, -160], [168, -140], [180, -182]] },
-  { item: 'whiskers', quest: 'q_whiskers', name: 'Whiskers the cat', model: 'cat', pts: [cp(33, -31)] },
+  { item: 'grain_sack', quest: 'q_grain', name: 'Sack of Grain', pts: [zp('bandits', 184, 12), zp('bandits', 196, 26), zp('bandits', 178, 30), zp('bandits', 200, 10), zp('bandits', 190, 38), zp('bandits', 172, 16), zp('bandits', 205, 30), zp('bandits', 183, 2)] },
+  { item: 'lost_pick', quest: 'q_picks', name: "Dunstan's Pick", pts: [zp('quarry', 150, -150), zp('quarry', 172, -150), zp('quarry', 148, -172), zp('quarry', 160, -185), zp('quarry', 178, -165), zp('quarry', 142, -160), zp('quarry', 168, -140), zp('quarry', 180, -182)] },
+  { item: 'whiskers', quest: 'q_whiskers', name: 'Whiskers the cat', model: 'cat', pts: [cd('garden', 33, -31)] },
 ];
 
 export const NPCS = {
@@ -268,30 +334,30 @@ export const NPCS = {
     greet: 'Fresh bread, cool water, and a draught or two for the brave. What can I get you?' },
   harlan: { voice: { gender: 'male', pitch: 0.75, rate: 0.9, accent: 'scot' }, name: 'Harlan Steelbrow', title: 'Blacksmith', pos: [16, -4], rot: 0, colors: { shirt: 0x3a3a3a, pants: 0x2a2a2a, skin: 0xb07a55, hair: 0x111111 }, weapon: 'hammer', vendor: ['iron_sword', 'oak_staff', 'padded_cap', 'leather_boots', 'mining_pick'],
     greet: "Steel's honest. Can't say the same for most folk. Looking to buy?" },
-  bram: { voice: { gender: 'male', pitch: 1.0, rate: 1.0, accent: 'north' }, name: 'Farmer Bram', title: '', pos: [122, 38], rot: Math.PI / 2, colors: { shirt: 0x9a8a5a, pants: 0x4a5a7a, skin: 0xd9a77f, hair: 0x8a6a3a, hat: 0xc8b070 },
+  bram: { voice: { gender: 'male', pitch: 1.0, rate: 1.0, accent: 'north' }, name: 'Farmer Bram', title: '', pos: zp('farms', 122, 38), rot: Math.PI / 2, colors: { shirt: 0x9a8a5a, pants: 0x4a5a7a, skin: 0xd9a77f, hair: 0x8a6a3a, hat: 0xc8b070 },
     greet: "Them Redmasks took near everything that wasn't nailed down. And the boars got the rest." },
-  mira: { voice: { gender: 'female', pitch: 1.1, rate: 1.0 }, name: 'Mira Lakewood', title: 'Fisher', pos: [-12, 120], rot: Math.PI, colors: { shirt: 0x3a6a6a, pants: 0x3a3a2a, skin: 0xe0b08a, hair: 0x332211 },
+  mira: { voice: { gender: 'female', pitch: 1.1, rate: 1.0 }, name: 'Mira Lakewood', title: 'Fisher', pos: zp('lake', -12, 120), rot: Math.PI, colors: { shirt: 0x3a6a6a, pants: 0x3a3a2a, skin: 0xe0b08a, hair: 0x332211 },
     greet: 'The lake used to be so peaceful. Now the shorecrawlers snap at anything that moves.' },
-  dunstan: { voice: { gender: 'male', pitch: 0.85, rate: 1.08, age: 'old', accent: 'scot' }, name: 'Foreman Dunstan', title: 'Ashford Quarry', pos: [118, -112], rot: -Math.PI / 4, colors: { shirt: 0x6a5a4a, pants: 0x3a3a3a, skin: 0xc8946c, hair: 0x999999, hat: 0xd4a017 }, weapon: 'pick',
+  dunstan: { voice: { gender: 'male', pitch: 0.85, rate: 1.08, age: 'old', accent: 'scot' }, name: 'Foreman Dunstan', title: 'Ashford Quarry', pos: zp('quarry', 118, -112), rot: -Math.PI / 4, colors: { shirt: 0x6a5a4a, pants: 0x3a3a3a, skin: 0xc8946c, hair: 0x999999, hat: 0xd4a017 }, weapon: 'pick',
     greet: 'Goblins! Rustclaw goblins, crawled up out of the deep tunnels and took my quarry right from under me.' },
   // ---- Valcrest ----
-  ironvale: { voice: { gender: 'female', pitch: 0.92, rate: 1.0 }, name: 'Captain Rhosa Ironvale', title: 'Valcrest City Watch', pos: cp(3.5, 48), rot: 0, colors: { shirt: 0x2a4f8a, pants: 0x2a2a2a, skin: 0xc8946c, hair: 0x3a1a0a, helm: 0xb8c0c8, cape: 0x2a4f8a, shoulders: 0xb8c0c8 }, weapon: 'sword',
+  ironvale: { voice: { gender: 'female', pitch: 0.92, rate: 1.0 }, name: 'Captain Rhosa Ironvale', title: 'Valcrest City Watch', pos: cd('gate', 3.5, 48), rot: 0, colors: { shirt: 0x2a4f8a, pants: 0x2a2a2a, skin: 0xc8946c, hair: 0x3a1a0a, helm: 0xb8c0c8, cape: 0x2a4f8a, shoulders: 0xb8c0c8 }, weapon: 'sword',
     greet: 'Welcome to Valcrest, traveler. Keep the peace, mind the cutpurses, and you will find the capital a fine place.' },
-  elowen: { voice: { gender: 'female', pitch: 1.12, rate: 0.88, accent: 'rp' }, name: 'High Priestess Elowen', title: 'Cathedral of the Dawn', pos: cp(24, 3), rot: -Math.PI / 2, colors: { shirt: 0xf0ead8, pants: 0xe0d8c0, skin: 0xf0c8a0, hair: 0xe8d8a0, robe: 0xf0ead8 }, weapon: 'staff',
+  elowen: { voice: { gender: 'female', pitch: 1.12, rate: 0.88, accent: 'rp' }, name: 'High Priestess Elowen', title: 'Cathedral of the Dawn', pos: cd('cathedral', 24, 3), rot: -Math.PI / 2, colors: { shirt: 0xf0ead8, pants: 0xe0d8c0, skin: 0xf0c8a0, hair: 0xe8d8a0, robe: 0xf0ead8 }, weapon: 'staff',
     greet: 'May the dawn find you well. The Cathedral\'s doors are open to all who need comfort.' },
-  quill: { voice: { gender: 'male', pitch: 1.12, rate: 0.9, age: 'old', accent: 'rp' }, name: 'Archmage Tobias Quill', title: 'Spire of Stars', pos: cp(-29, 3), rot: Math.PI / 2, colors: { shirt: 0x3a2a8a, pants: 0x2a1a5a, skin: 0xe0b08a, hair: 0xcccccc, hat: 0x3a2a8a, beard: 0xdddddd, robe: 0x3a2a8a }, weapon: 'staff',
+  quill: { voice: { gender: 'male', pitch: 1.12, rate: 0.9, age: 'old', accent: 'rp' }, name: 'Archmage Tobias Quill', title: 'Spire of Stars', pos: cd('spire', -29, 3), rot: Math.PI / 2, colors: { shirt: 0x3a2a8a, pants: 0x2a1a5a, skin: 0xe0b08a, hair: 0xcccccc, hat: 0x3a2a8a, beard: 0xdddddd, robe: 0x3a2a8a }, weapon: 'staff',
     greet: 'Hm? Oh, a visitor. Do mind the floating crystals, they are rather temperamental this week.' },
-  regent: { voice: { gender: 'male', pitch: 0.7, rate: 0.85, accent: 'rp' }, name: 'Lord Regent Cedric Ashworth', title: 'Regent of Valcrest', pos: cp(0, -31), rot: 0, colors: { shirt: 0x6a1a2a, pants: 0x2a1a1a, skin: 0xe0b08a, hair: 0x5a3a1a, beard: 0x5a3a1a, cape: 0x8a1a2a, shoulders: 0xd4a017 }, weapon: 'sword',
+  regent: { voice: { gender: 'male', pitch: 0.7, rate: 0.85, accent: 'rp' }, name: 'Lord Regent Cedric Ashworth', title: 'Regent of Valcrest', pos: cd('keep', 0, -31), rot: 0, colors: { shirt: 0x6a1a2a, pants: 0x2a1a1a, skin: 0xe0b08a, hair: 0x5a3a1a, beard: 0x5a3a1a, cape: 0x8a1a2a, shoulders: 0xd4a017 }, weapon: 'sword',
     greet: 'The realm is wide and its troubles many. Speak, and be brief. Or do not be brief, if your news is good.' },
-  brannock: { voice: { gender: 'male', pitch: 0.8, rate: 1.15, accent: 'scot' }, name: 'Sergeant Brannock', title: 'Training Yard', pos: cp(-11, 25), rot: Math.PI / 2, colors: { shirt: 0x6a2a1a, pants: 0x3a2a1a, skin: 0xb07a55, hair: 0x222222, beard: 0x222222, shoulders: 0x888888 }, weapon: 'sword',
+  brannock: { voice: { gender: 'male', pitch: 0.8, rate: 1.15, accent: 'scot' }, name: 'Sergeant Brannock', title: 'Training Yard', pos: cd('yard', -11, 25), rot: Math.PI / 2, colors: { shirt: 0x6a2a1a, pants: 0x3a2a1a, skin: 0xb07a55, hair: 0x222222, beard: 0x222222, shoulders: 0x888888 }, weapon: 'sword',
     greet: 'Shoulders back! Feet apart! Oh, you are not a recruit. Still, you could stand to work on that stance.' },
-  marta: { voice: { gender: 'female', pitch: 1.12, rate: 1.1, accent: 'north' }, name: 'Marta Copperkettle', title: 'Innkeeper', pos: cp(10, 27), rot: Math.PI / 2, colors: { shirt: 0x8a3a2a, pants: 0x4a3a2a, skin: 0xe8b890, hair: 0xb04a1a }, vendor: ['bread', 'water', 'roast', 'cider', 'honey_cake'],
+  marta: { voice: { gender: 'female', pitch: 1.12, rate: 1.1, accent: 'north' }, name: 'Marta Copperkettle', title: 'Innkeeper', pos: cd('tavern', 10, 27), rot: Math.PI / 2, colors: { shirt: 0x8a3a2a, pants: 0x4a3a2a, skin: 0xe8b890, hair: 0xb04a1a }, vendor: ['bread', 'water', 'roast', 'cider', 'honey_cake'],
     greet: 'Welcome to the Copper Kettle! Sit, eat, and do not mind the bard, he only knows four songs.' },
   pip: { voice: { gender: 'child', pitch: 1.0, rate: 1.15, accent: 'north' }, name: 'Pip', title: 'Street Urchin', pos: cp(-3, 15.5), rot: Math.PI, scale: 0.62, colors: { shirt: 0x7a6a4a, pants: 0x4a3a2a, skin: 0xe8b890, hair: 0x8a5a2a },
     greet: 'You got a copper? No? Then maybe you got two minutes to help a fella out.' },
-  hale: { voice: { gender: 'male', pitch: 0.82, rate: 0.95 }, name: 'Gideon Hale', title: 'Weaponsmith', pos: cp(-6, 34), rot: Math.PI / 2, colors: { shirt: 0x3a3a3a, pants: 0x2a2a2a, skin: 0xc8946c, hair: 0x555555, beard: 0x555555 }, weapon: 'hammer', vendor: ['iron_sword', 'oak_staff', 'steel_broadsword', 'runed_staff', 'mining_pick'],
+  hale: { voice: { gender: 'male', pitch: 0.82, rate: 0.95 }, name: 'Gideon Hale', title: 'Weaponsmith', pos: cd('avenue', -6, 34), rot: Math.PI / 2, colors: { shirt: 0x3a3a3a, pants: 0x2a2a2a, skin: 0xc8946c, hair: 0x555555, beard: 0x555555 }, weapon: 'hammer', vendor: ['iron_sword', 'oak_staff', 'steel_broadsword', 'runed_staff', 'mining_pick'],
     greet: 'Valcrest steel, folded and tempered. Better than anything you will find out in the farmlands.' },
-  sabine: { voice: { gender: 'female', pitch: 1.0, rate: 1.02 }, name: 'Sabine Loomwright', title: 'Clothier & Armorer', pos: cp(6, 36), rot: -Math.PI / 2, colors: { shirt: 0x5a3a8a, pants: 0x3a2a4a, skin: 0xf0c8a0, hair: 0x1a1a1a }, vendor: ['padded_cap', 'leather_boots', 'mail_leggings', 'silk_trousers', 'coarse_thread'],
+  sabine: { voice: { gender: 'female', pitch: 1.0, rate: 1.02 }, name: 'Sabine Loomwright', title: 'Clothier & Armorer', pos: cd('avenue', 6, 36), rot: -Math.PI / 2, colors: { shirt: 0x5a3a8a, pants: 0x3a2a4a, skin: 0xf0c8a0, hair: 0x1a1a1a }, vendor: ['padded_cap', 'leather_boots', 'mail_leggings', 'silk_trousers', 'coarse_thread'],
     greet: 'Silk, wool, and good honest mail. Let me guess, you would like something that is not covered in wolf hair?' },
   ilsa: { voice: { gender: 'female', pitch: 1.08, rate: 1.05 }, name: 'Ilsa Brightwater', title: 'Alchemist', pos: cp(8.0, -4.3), rot: 2.06, colors: { shirt: 0x2a6a5a, pants: 0x2a3a3a, skin: 0xe0b08a, hair: 0xd8c89a }, vendor: ['potion', 'greater_potion', 'water', 'cider', 'empty_vial'],
     greet: 'Draughts and tonics, brewed fresh this morning. Mostly fresh. Do not drink the green one.' },
@@ -421,13 +487,19 @@ export const QUEST_DROPS = {
 
 export const REGIONS = [
   { name: 'Ashford', c: [0, 0], r: 60 },
-  { name: 'Greywood', c: [-140, -20], r: 95 },
-  { name: 'Millbrook Farms', c: [120, 55], r: 75 },
-  { name: 'Brambleback Camp', c: [190, 5], r: 40 },
-  { name: 'Mirrormere Lake', c: [10, 175], r: 75 },
-  { name: 'Rustclaw Quarry', c: [160, -160], r: 60 },
-  { name: 'Redmask Hideout', c: [-165, 165], r: 45 },
-  { name: 'Valcrest', c: [10, -172], r: 66 },
+  { name: 'Greywood', c: zp('greywood', -140, -20), r: 100 },
+  { name: 'Millbrook Farms', c: zp('farms', 120, 55), r: 75 },
+  { name: 'Brambleback Camp', c: zp('bandits', 190, 5), r: 45 },
+  { name: 'Mirrormere Lake', c: zp('lake', 10, 175), r: 75 },
+  { name: 'Rustclaw Quarry', c: zp('quarry', 160, -160), r: 65 },
+  { name: 'Redmask Hideout', c: zp('hideout', -165, 165), r: 50 },
+  { name: 'Valcrest', c: [CITY.x, CITY.z], r: CITY.r + 8 },
+  { name: 'Sunmeadow', c: [210, 220], r: 105 },
+  { name: 'Fenwick Hollow', c: [-230, 190], r: 85 },
+  { name: 'Thornwick Ruins', c: [205, -130], r: 45 },
+  { name: 'Pinewatch Ridge', c: [-380, -330], r: 125 },
+  { name: 'Eastreach Hills', c: [590, -250], r: 110 },
+  { name: 'Barrow Downs', c: [-590, -60], r: 110 },
 ];
 export const ZONE_NAME = 'Goldmeadow Vale';
 /** Money as plain text, e.g. "1g 20s 5c" (prices are in copper). */
@@ -461,14 +533,14 @@ export const TRAINERS = {
 };
 /** Gatherable nodes and where they grow. skill = required skill; colour thresholds follow at +10/+20/+30. */
 export const NODES = {
-  meadowsweet: { name: 'Meadowsweet', prof: 'herbalism', skill: 1, item: 'meadowsweet', model: 'herb', color: 0xf0e8a0, n: 22, areas: [[0, 0, 30, 110]] },
-  bramblethorn: { name: 'Bramblethorn', prof: 'herbalism', skill: 15, item: 'bramblethorn', model: 'bramble', color: 0xb04a6a, n: 16, areas: [[110, 60, 0, 70], [-90, -20, 20, 50]] },
-  mirror_lily: { name: 'Mirror Lily', prof: 'herbalism', skill: 35, item: 'mirror_lily', model: 'lily', color: 0x9ad8ff, n: 12, areas: [[10, 175, 38, 60]] },
-  duskcap: { name: 'Duskcap', prof: 'herbalism', skill: 45, item: 'duskcap', model: 'mushroom', color: 0x7a5ab0, n: 16, areas: [[-150, -20, 0, 85], [-165, 165, 20, 55]] },
-  emberroot: { name: 'Emberroot', prof: 'herbalism', skill: 65, item: 'emberroot', model: 'ember', color: 0xff7a2a, n: 10, areas: [[160, -160, 40, 62]] },
-  copper_vein: { name: 'Copper Vein', prof: 'mining', skill: 1, item: 'copper_ore', model: 'ore', color: 0xd07a3a, n: 18, areas: [[-40, 60, 20, 70], [60, -60, 10, 50], [-60, -60, 10, 40]] },
-  tin_vein: { name: 'Tin Vein', prof: 'mining', skill: 30, item: 'tin_ore', model: 'ore', color: 0xc8ccd4, n: 12, areas: [[160, 110, 0, 50], [120, -110, 0, 30], [190, 15, 35, 55]] },
-  iron_deposit: { name: 'Iron Deposit', prof: 'mining', skill: 60, item: 'iron_ore', model: 'ore', color: 0x8a5a4a, n: 12, areas: [[160, -160, 0, 44], [-165, 165, 30, 60]] },
+  meadowsweet: { name: 'Meadowsweet', prof: 'herbalism', skill: 1, item: 'meadowsweet', model: 'herb', color: 0xf0e8a0, n: 34, areas: [[0, 0, 30, 110], [210, 220, 0, 90]] },
+  bramblethorn: { name: 'Bramblethorn', prof: 'herbalism', skill: 15, item: 'bramblethorn', model: 'bramble', color: 0xb04a6a, n: 26, areas: [[...zp('farms', 110, 60), 0, 70], [...zp('greywood', -90, -20), 20, 50], [-230, 190, 0, 70]] },
+  mirror_lily: { name: 'Mirror Lily', prof: 'herbalism', skill: 35, item: 'mirror_lily', model: 'lily', color: 0x9ad8ff, n: 12, areas: [[...zp('lake', 10, 175), 38, 60]] },
+  duskcap: { name: 'Duskcap', prof: 'herbalism', skill: 45, item: 'duskcap', model: 'mushroom', color: 0x7a5ab0, n: 26, areas: [[...zp('greywood', -150, -20), 0, 85], [...zp('hideout', -165, 165), 20, 55], [-380, -330, 0, 100]] },
+  emberroot: { name: 'Emberroot', prof: 'herbalism', skill: 65, item: 'emberroot', model: 'ember', color: 0xff7a2a, n: 16, areas: [[...zp('quarry', 160, -160), 40, 62], [-590, -60, 0, 90]] },
+  copper_vein: { name: 'Copper Vein', prof: 'mining', skill: 1, item: 'copper_ore', model: 'ore', color: 0xd07a3a, n: 28, areas: [[-40, 60, 20, 70], [60, -60, 10, 50], [-60, -60, 10, 40], [-200, 60, 0, 60]] },
+  tin_vein: { name: 'Tin Vein', prof: 'mining', skill: 30, item: 'tin_ore', model: 'ore', color: 0xc8ccd4, n: 20, areas: [[...zp('farms', 160, 110), 0, 50], [...zp('quarry', 120, -110), 0, 30], [...zp('bandits', 190, 15), 35, 55], [205, -130, 20, 60]] },
+  iron_deposit: { name: 'Iron Deposit', prof: 'mining', skill: 60, item: 'iron_ore', model: 'ore', color: 0x8a5a4a, n: 20, areas: [[...zp('quarry', 160, -160), 0, 44], [...zp('hideout', -165, 165), 30, 60], [590, -250, 0, 90]] },
 };
 /**
  * Recipes. req = skill needed; colours (orange/yellow/green/grey) at req, +10, +20, +30.
@@ -506,6 +578,7 @@ export const RECIPES = {
 /** Humanoids drop linen; some mobs carry rough stone. */
 export const TRADE_DROPS = {
   thug: [['linen_scrap', 0.55, 1, 2]], cutpurse: [['linen_scrap', 0.55, 1, 2]], enforcer: [['linen_scrap', 0.6, 1, 3]], vex: [['linen_scrap', 1, 3, 5]], fennic: [['linen_scrap', 1, 2, 4]],
+  scavenger: [['linen_scrap', 0.5, 1, 2]], scout: [['linen_scrap', 0.35, 1, 1], ['rough_stone', 0.35, 1, 2]],
   goblin: [['linen_scrap', 0.35, 1, 1], ['rough_stone', 0.4, 1, 2]], geomancer: [['linen_scrap', 0.45, 1, 2]], grizzik: [['linen_scrap', 1, 2, 4]],
 };
 

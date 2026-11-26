@@ -7,7 +7,7 @@ import {
 } from './game.js';
 import { emit } from './events.js';
 import { cityRoute, insideCity } from './city.js';
-import { cp } from './data.js';
+import { cp, cd } from './data.js';
 
 const BOT_COUNT = 16;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -78,7 +78,7 @@ function hubPoint(b) {
   if (b.level >= 5) choices.push(NPCS.dunstan.pos, NPCS.dunstan.pos, NPCS.dunstan.pos);
   if (Math.random() < 0.3) {
     // the capital: plaza, tavern patio, cathedral steps, training yard
-    const [x, z] = pick([cp(rand(-14, 14), 16 + rand(0, 2)), cp(rand(-15, 15), -17), cp(8, 25), cp(22, rand(-3, 3)), cp(-13, 23.5), cp(17, rand(-8, 8))]);
+    const [x, z] = pick([cp(rand(-12, 12), 27), cp(rand(-12, 12), -27), cd('tavern', 8, 25), cd('cathedral', 21, rand(-3, 3)), cd('yard', -13, 23.5), cp(27, rand(-8, 8))]);
     return { x, z, city: true };
   }
   const h = pick(choices);

@@ -350,13 +350,13 @@ let currentRegion = undefined;
 function updateMinimap() {
   const cv = $('minimap'), ctx = cv.getContext('2d'), S = 180, p = G.player;
   ctx.setTransform(cv.width / S, 0, 0, cv.width / S, 0, 0);
-  const mc = world.mapCanvas, scale = mc.width / world.SIZE;
+  const mc = world.mapCanvas, scale = mc.width / world.SIZE_X;
   const R = 75; // world units radius
   ctx.save();
   ctx.clearRect(0, 0, S, S);
   ctx.beginPath(); ctx.arc(S / 2, S / 2, S / 2 - 2, 0, Math.PI * 2); ctx.clip();
   ctx.fillStyle = '#1a2a12'; ctx.fillRect(0, 0, S, S);
-  const sx = (p.pos.x - R + world.HALF) * scale, sz = (p.pos.z - R + world.HALF) * scale;
+  const sx = (p.pos.x - R - world.X0) * scale, sz = (p.pos.z - R - world.Z0) * scale;
   ctx.drawImage(mc, sx, sz, 2 * R * scale, 2 * R * scale, 0, 0, S, S);
   const toMap = (x, z) => [S / 2 + (x - p.pos.x) / R * S / 2, S / 2 + (z - p.pos.z) / R * S / 2];
   for (const m of G.mobs) {
@@ -421,7 +421,7 @@ function updateMinimap() {
     currentRegion = reg;
     $('zoneName').textContent = reg || ZONE_NAME;
   }
-  $('coords').textContent = `${Math.round((p.pos.x + 320) / 6.4)}, ${Math.round((p.pos.z + 320) / 6.4)}  ·  ${timeLabel()}`;
+  $('coords').textContent = `${Math.round((p.pos.x - world.X0) / world.SIZE_X * 100)}, ${Math.round((p.pos.z - world.Z0) / world.SIZE_Z * 100)}  ·  ${timeLabel()}`;
 }
 function regionAtCached(x, z) {
   let best = null, bd = 1e9;
@@ -430,7 +430,7 @@ function regionAtCached(x, z) {
 }
 
 // ---------------- world map: zoom, pan, quest areas and hover details ----------------
-const mapView = { zoom: 1, cx: 0, cz: 0, hover: null, mx: -1, my: -1, drag: null, sized: 0 };
+const mapView = { zoom: 1, cx: null, cz: null, hover: null, mx: -1, my: -1, drag: null, sized: 0 };
 const MAP_MAX_ZOOM = 6;
 /** Where each active quest sends you: circles in world space, from the spawn and object data. */
 function questAreas() {
@@ -479,49 +479,56 @@ function mapHoverHtml(h) {
   if (h.kind === 'landmark') return `<div class="tt-title">${esc(h.L.name)}</div>${h.L.desc ? `<div class="tt-dim">${esc(h.L.desc[0].toUpperCase() + h.L.desc.slice(1))}.</div>` : ''}`;
   return '';
 }
-function mapSpan() { return world.SIZE / mapView.zoom; }
+/** World yards shown across the map's width (the height follows the vale's 14:9 shape). */
+function mapSpan() { return world.SIZE_X / mapView.zoom; }
+function mapSpanZ() { return world.SIZE_Z / mapView.zoom; }
+function mapHome() { mapView.zoom = 1; mapView.cx = world.X0 + world.SIZE_X / 2; mapView.cz = world.Z0 + world.SIZE_Z / 2; }
 function clampMapView() {
-  const half = mapSpan() / 2, lim = world.HALF - half;
-  mapView.cx = Math.max(-lim, Math.min(lim, mapView.cx)); mapView.cz = Math.max(-lim, Math.min(lim, mapView.cz));
+  const hx = mapSpan() / 2, hz = mapSpanZ() / 2;
+  mapView.cx = Math.max(world.X0 + hx, Math.min(world.X0 + world.SIZE_X - hx, mapView.cx));
+  mapView.cz = Math.max(world.Z0 + hz, Math.min(world.Z0 + world.SIZE_Z - hz, mapView.cz));
 }
 function setupWorldMap() {
   const cv = $('worldMap');
-  const local = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left), (e.clientY - r.top), r.width]; };
-  const toWorld = (mx, my, W) => [mapView.cx + (mx / W - 0.5) * mapSpan(), mapView.cz + (my / W - 0.5) * mapSpan()];
+  const local = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left), (e.clientY - r.top), r.width, r.height]; };
+  const toWorld = (mx, my, W, H) => [mapView.cx + (mx / W - 0.5) * mapSpan(), mapView.cz + (my / H - 0.5) * mapSpanZ()];
   cv.addEventListener('wheel', (e) => {
     e.preventDefault();
-    const [mx, my, W] = local(e), [wx, wz] = toWorld(mx, my, W);
+    const [mx, my, W, H] = local(e), [wx, wz] = toWorld(mx, my, W, H);
     mapView.zoom = Math.max(1, Math.min(MAP_MAX_ZOOM, mapView.zoom * Math.pow(1.0015, -e.deltaY)));
     // keep the point under the cursor in place
-    mapView.cx = wx - (mx / W - 0.5) * mapSpan(); mapView.cz = wz - (my / W - 0.5) * mapSpan();
+    mapView.cx = wx - (mx / W - 0.5) * mapSpan(); mapView.cz = wz - (my / H - 0.5) * mapSpanZ();
     clampMapView(); drawWorldMap();
   }, { passive: false });
   cv.addEventListener('mousedown', (e) => { if (e.button === 0) { mapView.drag = { x: e.clientX, y: e.clientY, cx: mapView.cx, cz: mapView.cz }; cv.style.cursor = 'grabbing'; } });
   addEventListener('mouseup', () => { if (mapView.drag) { mapView.drag = null; cv.style.cursor = ''; } });
   addEventListener('mousemove', (e) => {
     if (!mapView.drag) return;
-    const W = cv.getBoundingClientRect().width, k = mapSpan() / W;
+    const W = cv.getBoundingClientRect().width, k = mapSpan() / W; // same yards per pixel both ways
     mapView.cx = mapView.drag.cx - (e.clientX - mapView.drag.x) * k; mapView.cz = mapView.drag.cz - (e.clientY - mapView.drag.y) * k;
     clampMapView(); drawWorldMap();
   });
   cv.addEventListener('mousemove', (e) => { const [mx, my] = local(e); mapView.mx = mx; mapView.my = my; mapView.ev = e; drawWorldMap(); });
   cv.addEventListener('mouseleave', () => { mapView.mx = mapView.my = -1; mapView.hover = null; hideTip(); drawWorldMap(); });
-  cv.addEventListener('dblclick', () => { mapView.zoom = 1; mapView.cx = mapView.cz = 0; drawWorldMap(); });
+  cv.addEventListener('dblclick', () => { mapHome(); drawWorldMap(); });
 }
 
 export function drawWorldMap() {
   const cv = $('worldMap');
   // draw at the screen's real pixel density so text and lines stay sharp
-  const W = cv.getBoundingClientRect().width || 640, dpr = Math.min(3, devicePixelRatio || 1), px = Math.round(W * dpr);
-  if (cv.width !== px) { cv.width = cv.height = px; }
-  if (!mapView.sized) { mapView.sized = 1; setupWorldMap(); }
+  // the map keeps the vale's shape: as wide as fits, 9/14 as tall
+  const W = Math.round(Math.min(1050, innerWidth * 0.9, innerHeight * 0.78 * world.SIZE_X / world.SIZE_Z)), H = Math.round(W * world.SIZE_Z / world.SIZE_X);
+  if (cv.style.width !== W + 'px') { cv.style.width = W + 'px'; cv.style.height = H + 'px'; }
+  const dpr = Math.min(3, devicePixelRatio || 1);
+  if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  if (!mapView.sized) { mapView.sized = 1; mapHome(); setupWorldMap(); }
   const ctx = cv.getContext('2d'), S = W;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const span = mapSpan(), z = mapView.zoom, mc = world.mapCanvas, k = mc.width / world.SIZE;
+  const span = mapSpan(), spanZ = mapSpanZ(), z = mapView.zoom, mc = world.mapCanvas, k = mc.width / world.SIZE_X;
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-  ctx.fillStyle = '#1a2a12'; ctx.fillRect(0, 0, S, S);
-  ctx.drawImage(mc, (mapView.cx - span / 2 + world.HALF) * k, (mapView.cz - span / 2 + world.HALF) * k, span * k, span * k, 0, 0, S, S);
-  const toMap = (x, zz) => [((x - mapView.cx) / span + 0.5) * S, ((zz - mapView.cz) / span + 0.5) * S];
+  ctx.fillStyle = '#1a2a12'; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(mc, (mapView.cx - span / 2 - world.X0) * k, (mapView.cz - spanZ / 2 - world.Z0) * k, span * k, spanZ * k, 0, 0, W, H);
+  const toMap = (x, zz) => [((x - mapView.cx) / span + 0.5) * W, ((zz - mapView.cz) / spanZ + 0.5) * H];
   const ui = Math.min(1.6, 0.85 + z * 0.12); // labels grow a little as you zoom in
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
   const label = (text, x, y, font, fill, w = 4) => { ctx.font = font; ctx.lineWidth = w; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.strokeText(text, x, y); ctx.fillStyle = fill; ctx.fillText(text, x, y); };
@@ -543,7 +550,7 @@ export function drawWorldMap() {
   for (const id in LANDMARKS) {
     if ((id === 'plaza' || id === 'gate') && z < 2.5) continue;
     const L = LANDMARKS[id], [x, y] = toMap(L.pos[0], L.pos[1]);
-    if (z < 1.6 && id !== 'keep' && Math.hypot(L.pos[0] - CITY.x, L.pos[1] - CITY.z) < CITY.r) continue; // the city is crowded at full view
+    if (z < 1.8 && id !== 'keep' && id !== 'plaza' && Math.hypot(L.pos[0] - CITY.x, L.pos[1] - CITY.z) < CITY.r) continue; // the city is crowded at full view
     ctx.fillStyle = '#ffe9a8'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 2.6, 0, 7); ctx.fill(); ctx.stroke();
     label(L.name, x, y + 10, `${Math.round(10.5 * ui)}px Georgia`, '#ffe9a8', 3);
     if (!hover && Math.hypot(mx - x, my - y) < 9) hover = { kind: 'landmark', L };

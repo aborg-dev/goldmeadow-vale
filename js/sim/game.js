@@ -558,7 +558,7 @@ function findSpawnPoint(sp) {
     if (sp.shore) {
       const a = Math.random() * Math.PI * 2, r = rand(42, 56);
       x = LAKE.x + Math.cos(a) * r; z = LAKE.z + Math.sin(a) * r;
-      if (Math.abs(x + 3) < 8 && z < 142) continue;
+      if (Math.abs(x + 3) < 8 && z < LAKE.z - 33) continue; // keep the dock clear
     } else {
       const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * sp.r;
       x = sp.c[0] + Math.cos(a) * r; z = sp.c[1] + Math.sin(a) * r;

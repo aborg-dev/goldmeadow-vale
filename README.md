@@ -3,6 +3,12 @@
 A small single-player browser RPG in the style of classic MMO starter zones. You get one
 zone with a walled capital city, two classes, 24 quests, levels 1–10, and two elite bosses.
 
+The vale is 1,400 by 900 yards: about three minutes' run from east to west. Ashford sits in the middle and Valcrest
+to the north. Around them are Greywood and the Barrow Downs to the west, Pinewatch Ridge in the north-west,
+Fenwick Hollow and the Redmask Hideout in the south-west, Mirrormere Lake and Sunmeadow in the south, Millbrook
+Farms and Brambleback Camp to the east, and Thornwick Ruins, Rustclaw Quarry and the Eastreach Hills in the
+north-east.
+
 ## Run locally
 
 ES modules don't load over `file://`, so serve the folder over HTTP:
@@ -59,7 +65,7 @@ from `localhost` doesn't carry over to the hosted version. Controllers work too,
 ## Valcrest, the capital
 
 Take the north road out of Ashford (Marshal Hendry sends you there after *Wolves at the Gate*). The walled
-city has these places:
+city is 360 yards across, with avenues, a ring road and a few hundred houses. Its districts are:
 
 - the Crown Plaza, with its fountain and market stalls
 - the Cathedral of the Dawn

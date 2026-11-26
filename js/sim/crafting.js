@@ -1,20 +1,20 @@
 // Professions: herb & ore nodes in the world, gathering, skill-ups, trainers, and crafting.
 // (Node models are drawn by js/view.js.)
 import * as THREE from 'three';
-import { NODES, RECIPES, PROFESSIONS, PROF_RANKS, ITEMS, CITY, cp } from './data.js';
-import { heightAt, isWater, roadDist, collide } from './terrain.js';
+import { NODES, RECIPES, PROFESSIONS, PROF_RANKS, ITEMS, CITY, cd } from './data.js';
+import { heightAt, isWater, roadDist, collide, X0, Z0, SIZE_X, SIZE_Z } from './terrain.js';
 import { G, addItem, bagCount, removeItem, err, dist2d, after } from './game.js';
 import { emit } from './events.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 /** Places with a forge/anvil for blacksmithing. */
-export const STATIONS = [{ x: 21.5, z: -7, name: 'Ashford smithy' }, { x: cp(-7.4, 36.5)[0], z: cp(-7.4, 36.5)[1], name: 'Valcrest forge' }];
+export const STATIONS = [{ x: 21.5, z: -7, name: 'Ashford smithy' }, { x: cd('avenue', -7.4, 36.5)[0], z: cd('avenue', -7.4, 36.5)[1], name: 'Valcrest forge' }];
 
 // ---------------- spawning ----------------
 let nodeId = 1;
 function validSpot(def, x, z) {
   if (Math.hypot(x - CITY.x, z - CITY.z) < CITY.r + 8) return false;
-  if (Math.max(Math.abs(x), Math.abs(z)) > 240) return false;
+  if (x < X0 + 80 || x > X0 + SIZE_X - 80 || z < Z0 + 80 || z > Z0 + SIZE_Z - 80) return false; // not up in the edge mountains
   const h = heightAt(x, z);
   if (def.model === 'lily') { if (h > 1.2 || h < -1.4) return false; }
   else if (isWater(x, z) || h < 0.3) return false;

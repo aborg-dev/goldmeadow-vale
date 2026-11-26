@@ -1,7 +1,7 @@
 // The decorative life of Valcrest, drawn only by the browser: the founder's statue, pigeons that
 // scatter when you walk through them, the fountain's spray, cathedral bells and fireworks.
 import * as THREE from 'three';
-import { CITY, cp } from './sim/data.js';
+import { CITY, cp, cd } from './sim/data.js';
 import { heightAt } from './sim/terrain.js';
 import { G } from './sim/game.js';
 import { makeHumanoid } from './models.js';
@@ -81,7 +81,7 @@ export function updateCityView(dt) {
   for (const b of pigeons) b.g.visible = active;
   if (active) updatePigeons(dt);
   // cathedral bells every couple of minutes
-  if (G.t > bellAt) { bellAt = G.t + rand(110, 160); if (dCity < 200) sfx('bells', { pos: { x: CITY.x + 32, z: CITY.z }, range: 260, vol: 1.2 }); }
+  if (G.t > bellAt) { bellAt = G.t + rand(110, 160); if (dCity < 320) { const [bx, bz] = cd('cathedral', 30, 0); sfx('bells', { pos: { x: bx, z: bz }, range: 360, vol: 1.2 }); } }
   // fountain spray
   if (active && dCity < 80) {
     const [fx, fz] = cp(0, 0), y = heightAt(fx, fz) + 3.9;
@@ -90,7 +90,7 @@ export function updateCityView(dt) {
   // fireworks
   if (G.t < fwUntil && G.t > fwNext) {
     fwNext = G.t + rand(0.35, 1.0);
-    const [kx, kz] = cp(rand(-22, 22), rand(-34, 4));
+    const [kx, kz] = cd('keep', rand(-30, 30), rand(-60, -10)); // over the keep
     const pos = new THREE.Vector3(kx, CITY.ground + rand(18, 30), kz);
     const col = pick([0xff4a4a, 0x4aa8ff, 0xffd84a, 0x8aff6a, 0xff6ad8, 0xffffff]);
     FX.burst(pos, col, 70, { y: 0, speed: 11, size: 0.5, life: 1.4, gravity: 3, up: 0 });
