@@ -105,6 +105,15 @@ function pluck(dst, t, f, dur, vol) {
   o.connect(fl); o2.connect(g2); g2.connect(fl); fl.connect(g); g.connect(dst);
   o.start(t); o2.start(t); o.stop(t + dur + 0.1); o2.stop(t + dur + 0.1);
 }
+/** Soft harp-like note for the background music: rounded sine body, gentle attack, long tail. */
+function harp(dst, t, f, dur, vol) {
+  const o = ctx.createOscillator(), o2 = ctx.createOscillator(), fl = ctx.createBiquadFilter(), g = ctx.createGain(), g2 = ctx.createGain();
+  o.type = 'sine'; o2.type = 'triangle'; o.frequency.value = f; o2.frequency.value = f * 2.001; g2.gain.value = 0.12;
+  fl.type = 'lowpass'; fl.frequency.setValueAtTime(f * 3, t); fl.frequency.exponentialRampToValueAtTime(f * 1.2, t + dur * 0.7);
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(fl); o2.connect(g2); g2.connect(fl); fl.connect(g); g.connect(dst);
+  o.start(t); o2.start(t); o.stop(t + dur + 0.1); o2.stop(t + dur + 0.1);
+}
 function thump(dst, t, f0, f1, dur, vol) { osc(dst, t, { f: f0, f1, dur, vol, a: 0.002 }); }
 
 // ---------- listener & positional sounds ----------
@@ -426,16 +435,30 @@ function birdCall(t, pan, vol) {
   else { osc(o, t, { f: base * 0.6, f1: base * 0.85, dur: 0.18, vol: 0.12 }); osc(o, t + 0.22, { f: base * 0.85, f1: base * 0.6, dur: 0.25, vol: 0.12 }); }
 }
 
-// generative music in D dorian: pad chords + sparse plucked melody, drums in combat
+// Generative music in D dorian: slow pad chords, a bass note and a sparse harp melody, always at the
+// same unhurried tempo. In combat a separate layer fades in on top (deep war drums and a low pulsing
+// string drone) and fades back out a few seconds after the fight, so nothing speeds up or beeps.
 const CHORDS = [[146.8, 220, 293.7, 349.2], [130.8, 196, 261.6, 329.6], [116.5, 174.6, 233.1, 293.7], [130.8, 196, 261.6, 392], [174.6, 220, 261.6, 349.2], [146.8, 220, 293.7, 440]];
 const PROG = [0, 1, 2, 3, 0, 4, 2, 1];
 const SCALE = [293.7, 329.6, 349.2, 392, 440, 493.9, 523.3, 587.3, 659.3];
-let mus = null;
+const BAR = 4.8;
+let mus = null, combatBus = null;
+function warDrum(dst, t, vol, deep = true) {
+  osc(dst, t, { f: deep ? 82 : 120, f1: deep ? 38 : 60, dur: deep ? 0.9 : 0.45, vol, a: 0.004 });
+  noise(dst, t, { dur: deep ? 0.35 : 0.2, a: 0.003, vol: vol * 0.45, type: 'lowpass', f: deep ? 260 : 420, brown: true });
+}
 function musicTick(combat) {
   if (!musBus) return;
-  if (!mus) mus = { next: ctx.currentTime + 0.5, step: 0, beat: 0 };
-  const BAR = combat ? 3.2 : 4.8;
-  while (mus.next < ctx.currentTime + 0.3) {
+  const now = ctx.currentTime;
+  if (!mus) {
+    mus = { next: now + 0.5, step: 0, lastCombat: -100 };
+    combatBus = ctx.createGain(); combatBus.gain.value = 0; combatBus.connect(musBus);
+  }
+  if (combat) mus.lastCombat = now;
+  // fade the combat layer in over ~2 s, out over ~6 s once the fight has been over for a moment
+  const fighting = now - mus.lastCombat < 4;
+  combatBus.gain.setTargetAtTime(fighting ? 1 : 0, now, fighting ? 0.8 : 2.5);
+  while (mus.next < now + 0.3) {
     const t = mus.next, ch = CHORDS[PROG[mus.step % PROG.length]];
     if (musicOn) {
       // pad
@@ -447,19 +470,27 @@ function musicTick(combat) {
       }
       // bass
       osc(musBus, t, { type: 'triangle', f: ch[0] / 2, dur: BAR * 0.9, a: 0.3, vol: 0.12 });
-      // melody: a few plucked notes
-      const notes = combat ? 8 : 3 + Math.floor(Math.random() * 4), slot = BAR / 8;
+      // melody: a few soft harp notes (thinner while fighting, so the drums carry the mood)
+      const notes = fighting ? 1 + Math.floor(Math.random() * 2) : 2 + Math.floor(Math.random() * 3), slot = BAR / 8;
       let idx = Math.floor(Math.random() * SCALE.length);
       for (let i = 0; i < 8; i++) {
         if (Math.random() > notes / 8) continue;
         idx = Math.max(0, Math.min(SCALE.length - 1, idx + Math.floor(rnd(-2, 3))));
-        pluck(musBus, t + i * slot + rnd(0, 0.03), SCALE[idx], 1.6, 0.16);
+        harp(musBus, t + i * slot + rnd(0, 0.04), SCALE[idx], 2.4, 0.11);
       }
-      if (combat) for (let i = 0; i < 8; i++) {
-        const tt = t + i * slot;
-        if (i % 4 === 0) thump(musBus, tt, 110, 45, 0.3, 0.5);
-        else if (i % 2 === 0) thump(musBus, tt, 160, 80, 0.15, 0.22);
-        noise(musBus, tt, { dur: 0.04, vol: i % 2 ? 0.05 : 0.08, type: 'highpass', f: 7000 });
+      // combat layer: scheduled only around fights, always at the same tempo
+      if (fighting || now - mus.lastCombat < 12) {
+        const beat = BAR / 4;
+        warDrum(combatBus, t, 0.55); warDrum(combatBus, t + beat * 2, 0.45);
+        warDrum(combatBus, t + beat * 1.5, 0.18, false); warDrum(combatBus, t + beat * 3.5, 0.22, false);
+        // low strings: root and fifth swelling twice per bar
+        for (const [f, k] of [[ch[0] / 2, 1], [ch[0] * 0.75, 0.6]]) for (let h = 0; h < 2; h++) {
+          const tt = t + h * BAR / 2;
+          const s = ctx.createOscillator(); s.type = 'sawtooth'; s.frequency.value = f;
+          const fl = ctx.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = 380; fl.Q.value = 0.7;
+          const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, tt); g.gain.linearRampToValueAtTime(0.06 * k, tt + 0.5); g.gain.linearRampToValueAtTime(0.0001, tt + BAR / 2 + 0.2);
+          s.connect(fl); fl.connect(g); g.connect(combatBus); s.start(tt); s.stop(tt + BAR / 2 + 0.3);
+        }
       }
     }
     mus.next += BAR; mus.step++;

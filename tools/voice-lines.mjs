@@ -30,12 +30,13 @@ export const CAST = {
 };
 
 const lines = [];
-const add = (id, text, who) => { if (text && text.trim()) lines.push({ id, text: text.trim(), ...CAST[who] }); };
+const add = (id, text, who, extra = {}) => { if (text && text.trim()) lines.push({ id, text: text.trim(), ...CAST[who], ...extra }); };
 
 for (const id in NPCS) add(`greet:${id}`, NPCS[id].greet, id);
 for (const qid in QUESTS) {
   const q = QUESTS[qid];
-  add(`${qid}:offer`, `${q.name}. ${q.text}`, q.giver);
+  // the title is read as its own phrase, followed by a pause before the quest text
+  add(`${qid}:offer`, `${q.name}. ${q.text}`, q.giver, { title: q.name, body: q.text });
   add(`${qid}:prog`, q.prog, q.turnin);
   add(`${qid}:done`, q.done, q.turnin);
 }
