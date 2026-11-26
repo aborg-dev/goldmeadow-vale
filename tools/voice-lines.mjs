@@ -1,7 +1,7 @@
 // Collects every line the game speaks and assigns each a Kokoro voice. Prints JSON for gen-voices.py.
-// Clip ids must match what js/ui.js and js/city.js ask for:
+// Clip ids must match what js/ui.js and js/sim/city.js ask for:
 //   greet:<npc>   <quest>:offer|prog|done   guard:greet   guard:dir:<landmark>   cit:<kind>:<index>:<m|f>
-import { NPCS, QUESTS, LANDMARKS, CITY_LINES, GUARD_GREET, directionsLine } from '../js/data.js';
+import { NPCS, QUESTS, LANDMARKS, CITY_LINES, GUARD_GREET, directionsLine } from '../js/sim/data.js';
 
 // voice: Kokoro voice id (bf_/bm_ = British, af_/am_ = American); speed: 1 = normal; pitch: >1 raises it (children)
 export const CAST = {

@@ -1,12 +1,11 @@
 // Simulated players: they travel, quest, hunt, rest, die, level up, chat, and occasionally lend a hand.
 import * as THREE from 'three';
 import { SPAWNS, NPCS, XP_TABLE, MAX_LEVEL, GRAVEYARD, MOBS } from './data.js';
-import { heightAt, collide, isWater, WATER_Y } from './world.js';
-import { makeHumanoid, animateModel } from './models.js';
+import { heightAt, collide, isWater, WATER_Y } from './terrain.js';
 import {
-  G, attachModel, dealDamage, projectile, dist2d, turnTo, pillarEffect, tickAuras, startEvade, castFx, strikeSound,
+  G, addUnit, removeUnit, dealDamage, projectile, dist2d, turnTo, pillarEffect, tickAuras, startEvade, strike, after,
 } from './game.js';
-import * as UI from './ui.js';
+import { emit } from './events.js';
 import { cityRoute, insideCity } from './city.js';
 import { cp } from './data.js';
 
@@ -58,13 +57,12 @@ function draw(list) {
   return d.pop();
 }
 const DEATH_LINES = ['that geomancer crit me for half my health wtf', 'died to a boar. a BOAR.', 'shorecrawlers 2, me 0', 'note to self: dont pull 3 at once', 'respawn timers on these wolves are crazy', 'who put a Redmask behind that tent'];
-const pending = [];
-function later(sec, fn) { pending.push({ t: G.t + sec, fn }); }
+const later = (sec, fn) => after(sec, fn);
 
 function near(b, r = 45) { return dist2d(b.pos, G.player.pos) < r; }
-export function general(b, msg) { UI.chat(`[1. General] [${b.name}]: ${msg}`, 'general'); }
-export function say(b, msg) { if (b.dead || !near(b)) return; UI.chat(`[${b.name}] says: ${msg}`, 'say'); UI.bubble(b, msg); }
-export function emote(b, msg) { if (b.dead || !near(b)) return; UI.chat(`${b.name} ${msg}`, 'emote'); }
+export function general(b, msg) { emit('chat', `[1. General] [${b.name}]: ${msg}`, 'general'); }
+export function say(b, msg) { if (b.dead || !near(b)) return; emit('chat', `[${b.name}] says: ${msg}`, 'say'); emit('bubble', b, msg); }
+export function emote(b, msg) { if (b.dead || !near(b)) return; emit('chat', `${b.name} ${msg}`, 'emote'); }
 
 // ---------------- creation ----------------
 const hubs = () => [
@@ -106,7 +104,8 @@ function botStats(b) {
   b.armor = b.cls === 'warrior' ? 15 + L * 22 : 5 + L * 7;
 }
 
-function makeBotModel(b) {
+/** A random outfit that fits the bot's class and level (the view builds the model from it). */
+function botLook(b) {
   const look = { skin: pick(SKIN), hair: pick(HAIR) };
   if (b.cls === 'warrior') {
     look.shirt = pick([0x8a8f96, 0x7a8c99, 0x6a5a4a, 0xb0b6c0, 0x7a4a2a, 0x5a6a7a]);
@@ -121,7 +120,7 @@ function makeBotModel(b) {
     if (Math.random() < 0.45) look.hat = pick([0x553388, 0x2a2a6a, 0x8a2a2a, 0x3a5a3a]);
     if (b.level >= 7 && Math.random() < 0.4) look.cape = pick([0x2a2a6a, 0x8a2a0a]);
   }
-  const m = makeHumanoid(look); m.weaponType = look.weapon; return m;
+  return look;
 }
 
 function createBot(level, start) {
@@ -137,10 +136,9 @@ function createBot(level, start) {
   botStats(b); b.hp = b.maxHp;
   b.pos.set(start.x, heightAt(start.x, start.z), start.z);
   b.lastPos.copy(b.pos);
-  attachModel(b, makeBotModel(b));
-  b.weapon = b.model.weaponType;
-  G.bots.push(b); G.units.push(b);
-  UI.createNameplate(b);
+  b.look = botLook(b);
+  b.weapon = b.look.weapon;
+  G.bots.push(b); addUnit(b);
   return b;
 }
 
@@ -221,9 +219,9 @@ function fight(b, dt) {
   if (b.cls === 'warrior') {
     if (G.t >= b.nextAttack) {
       b.nextAttack = G.t + 2.6; b.attackStart = G.t;
-      const strike = Math.random() < 0.35;
-      dealDamage(b, m, (8 + L * 5) * rand(0.85, 1.15) * (strike ? 1.6 : 1), { school: 'physical' });
-      strikeSound(b, m, 'hit', strike ? 'heavy' : 'normal');
+      const heavy = Math.random() < 0.35;
+      dealDamage(b, m, (8 + L * 5) * rand(0.85, 1.15) * (heavy ? 1.6 : 1), { school: 'physical' });
+      strike(b, m, 'hit', heavy ? 'heavy' : 'normal');
     }
   } else {
     if (!b.cast && G.t >= b.nextAttack) b.cast = { name: 'Firebolt', start: G.t, end: G.t + 2.0 };
@@ -255,7 +253,7 @@ function gainXP(b, n) {
   while (b.level < MAX_LEVEL && b.xp >= XP_TABLE[b.level]) {
     b.xp -= XP_TABLE[b.level]; b.level++;
     botStats(b); b.hp = b.maxHp;
-    if (near(b, 80)) pillarEffect(b.pos, 0xffd84a, b);
+    pillarEffect(b.pos, 0xffd84a, b);
     if (Math.random() < 0.6) {
       general(b, pick(['ding!', `ding ${b.level}`, `DING ${b.level}!`, `finally ${b.level}`]));
       const others = G.bots.filter(o => o !== b && !o.dead);
@@ -283,11 +281,8 @@ export function botDied(b) {
 
 // a max-level character logs off and a fresh one starts in Ashford
 function retire(b) {
-  G.scene.remove(b.mesh);
-  G.pickables = G.pickables.filter(h => h !== b.hitbox);
-  G.bots.splice(G.bots.indexOf(b), 1); G.units.splice(G.units.indexOf(b), 1);
-  UI.removeNameplate(b);
-  if (G.target === b) G.target = null;
+  G.bots.splice(G.bots.indexOf(b), 1);
+  removeUnit(b);
   const nb = createBot(randi(1, 2), { x: 0, z: 0 });
   const p = hubPoint(nb); nb.pos.set(p.x, heightAt(p.x, p.z), p.z); nb.lastPos.copy(nb.pos); nb.idleUntil = G.t + rand(5, 20);
 }
@@ -296,7 +291,7 @@ function revive(b) {
   b.dead = false; b.hp = Math.round(b.maxHp * 0.6); b.auras = [];
   const x = GRAVEYARD[0] + rand(-3, 3), z = GRAVEYARD[1] + rand(-2, 2);
   b.pos.set(x, heightAt(x, z), z); b.lastPos.copy(b.pos);
-  b.mesh.visible = true; b.model.body.rotation.set(0, 0, 0); b.model.body.position.y = 0;
+  b.hidden = false;
   b.state = 'rest'; b.goal = null; b.kills = 0;
 }
 
@@ -305,10 +300,8 @@ function updateBot(b, dt) {
   const p = G.player;
   b.speed = 0;
   if (b.dead) {
-    if (G.t > b.hideAt && b.mesh.visible) { b.mesh.visible = false; if (G.target === b) G.target = null; }
+    if (G.t > b.hideAt && !b.hidden) { b.hidden = true; if (G.target === b) G.target = null; }
     if (G.t > b.reviveAt) revive(b);
-    animateModel(b.model, dt, { dead: true }, G.t);
-    b.mesh.position.copy(b.pos);
     return;
   }
   tickAuras(b);
@@ -385,18 +378,12 @@ function updateBot(b, dt) {
   // vertical / water
   const ground = heightAt(b.pos.x, b.pos.z);
   b.pos.y = isWater(b.pos.x, b.pos.z) && ground < WATER_Y - 1.4 ? WATER_Y - 1.35 : ground;
-  b.mesh.position.copy(b.pos);
-  b.mesh.rotation.y = b.yaw;
-  if (dist2d(b.pos, p.pos) < 130) {
-    const atk = G.t - b.attackStart < 0.45 ? (G.t - b.attackStart) / 0.45 : -1;
-    animateModel(b.model, dt, { speed: b.speed, attack: atk, cast: !!b.cast, sit: b.state === 'rest' || b.state === 'loot' }, G.t);
-    castFx(b);
-  }
+  b.moveSpeed = b.speed;
+  b.sitting = b.state === 'rest' || b.state === 'loot';
 }
 
 export function updateBots(dt) {
-  for (const b of G.bots) updateBot(b, dt);
-  for (let i = pending.length - 1; i >= 0; i--) if (G.t >= pending[i].t) { const f = pending[i].fn; pending.splice(i, 1); f(); }
+  for (const b of G.bots.slice()) updateBot(b, dt);
   if (G.t > nextGeneral && G.bots.length) {
     nextGeneral = G.t + rand(25, 70);
     const [q, a] = draw(CHATTER);
@@ -408,7 +395,7 @@ export function updateBots(dt) {
   if (G.t > (G.nextWhisper ?? 180) && G.bots.length) {
     G.nextWhisper = G.t + rand(240, 420);
     const b = pick(G.bots);
-    UI.chat(`[${b.name}] whispers: ${pick(['hey, want to duo the quarry later?', 'nice gear :)', 'do you know where Mira is?', 'thanks for not stealing my wolves earlier lol'])}`, 'whisper');
+    emit('chat', `[${b.name}] whispers: ${pick(['hey, want to duo the quarry later?', 'nice gear :)', 'do you know where Mira is?', 'thanks for not stealing my wolves earlier lol'])}`, 'whisper');
   }
 }
 
@@ -432,23 +419,23 @@ export function onPlayerChat(text) {
     const c = cmd.toLowerCase();
     if (c === 'g' || c === '1' || c === 'general') {
       const msg = rest.join(' '); if (!msg) return;
-      UI.chat(`[1. General] [${p.name}]: ${msg}`, 'general');
+      emit('chat', `[1. General] [${p.name}]: ${msg}`, 'general');
       const b = pick(G.bots.filter(o => !o.dead));
       if (b && Math.random() < 0.6) later(rand(3, 8), () => general(b, replyTo(msg) || pick(['lol', 'true', 'same', 'nice'])));
       return;
     }
     if (EMOTES[c]) {
       const tgt = G.target && G.target !== p ? G.target : null;
-      UI.chat(`You ${EMOTES[c]}${tgt && c !== 'dance' ? (c === 'wave' || c === 'bow' || c === 'cheer' || c === 'laugh' ? ' at ' : ' ') + tgt.name : ''}.`, 'emote');
+      emit('chat', `You ${EMOTES[c]}${tgt && c !== 'dance' ? (c === 'wave' || c === 'bow' || c === 'cheer' || c === 'laugh' ? ' at ' : ' ') + tgt.name : ''}.`, 'emote');
       const responders = G.bots.filter(b => !b.dead && near(b, 15));
       for (const b of responders) if (b === tgt || Math.random() < 0.3) later(rand(0.8, 2), () => emote(b, c === 'dance' ? 'joins the dance!' : c === 'thank' ? 'nods.' : `${EMOTES[c] === 'wave' ? 'waves' : EMOTES[c] + 's'} at you.`));
       return;
     }
-    UI.chat('Try /wave, /dance, /cheer, /bow, /laugh, /thank, or /g <message> for General chat.', 'sys');
+    emit('chat', 'Try /wave, /dance, /cheer, /bow, /laugh, /thank, or /g <message> for General chat.', 'sys');
     return;
   }
-  UI.chat(`[${p.name}] says: ${t}`, 'say');
-  UI.bubble(p, t);
+  emit('chat', `[${p.name}] says: ${t}`, 'say');
+  emit('bubble', p, t);
   const listeners = G.bots.filter(b => !b.dead && near(b, 25)).sort((a, c) => dist2d(a.pos, p.pos) - dist2d(c.pos, p.pos)).slice(0, 2);
   listeners.forEach((b, i) => {
     const r = replyTo(t, b);
@@ -474,6 +461,6 @@ function replyTo(t, b) {
 export function interactBot(b) {
   const p = G.player;
   if (dist2d(b.pos, p.pos) > 12) return;
-  UI.chat(`You wave at ${b.name}.`, 'emote');
+  emit('chat', `You wave at ${b.name}.`, 'emote');
   later(rand(0.6, 1.6), () => { if (Math.random() < 0.5) emote(b, 'waves at you.'); else say(b, pick(['hey!', 'o/', 'hi there', "what's up?"])); });
 }

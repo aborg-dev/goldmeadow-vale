@@ -1,32 +1,39 @@
 // Core gameplay: units, player, combat, mob AI, abilities, quests, loot, inventory, saving.
+// Pure simulation: no rendering, DOM or audio. Everything the player should see or hear goes out
+// through emit() (see events.js) and is presented by js/view.js.
 import * as THREE from 'three';
 import {
   CLASSES, ABILITIES, ITEMS, MOBS, SPAWNS, OBJECT_SPAWNS, NPCS, QUESTS, QUEST_DROPS, GREEN_POOL,
   XP_TABLE, MAX_LEVEL, SLOTS, GRAVEYARD, START_POS, LANDMARKS, TRADE_DROPS,
 } from './data.js';
+import { moneyText } from './data.js';
 import { spawnNodes, updateNodes, startGather, finishGather, canGather, finishCraft } from './crafting.js';
-import { spawnCity, updateCity, celebrate } from './city.js';
-import { heightAt, collide, isWater, WATER_Y, LAKE, roadDist, groundRing } from './world.js';
-import { makeHumanoid, makeModelFor, animateModel, flinch } from './models.js';
-import * as FX from './fx.js';
-import * as UI from './ui.js';
-import { sfx, stopCast } from './audio.js';
+import { spawnCity, updateCity } from './city.js';
+import { heightAt, collide, isWater, WATER_Y, LAKE } from './terrain.js';
+import { emit } from './events.js';
 import { spawnBots, updateBots, botDied, botKill, onPlayerLevel, onPlayerDeath } from './bots.js';
 
 export const SAVE_KEY = 'goldmeadow_save_v1';
 
 export const G = {
-  scene: null, t: 0, units: [], mobs: [], npcs: [], bots: [], objects: [], projectiles: [], effects: [],
-  player: null, target: null, pickables: [], loot: null,
+  t: 0, units: [], mobs: [], npcs: [], bots: [], objects: [], nodes: [], citizens: [], projectiles: [],
+  player: null, target: null, loot: null,
 };
 
 let uid = 1;
 const rand = (a, b) => a + Math.random() * (b - a);
 const randi = (a, b) => Math.floor(rand(a, b + 1));
 export const dist2d = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
-const HITMAT = new THREE.MeshBasicMaterial({ visible: false });
 
-export function err(msg) { UI.errorText(msg); sfx('error'); }
+export function err(msg) { emit('error', msg); }
+
+// ---------------- timers (simulation time, so they pause and run headless like everything else) ----------------
+const timers = [];
+/** Run fn after `sec` seconds of game time. */
+export function after(sec, fn) { timers.push({ t: G.t + sec, fn }); }
+function runTimers() {
+  for (let i = timers.length - 1; i >= 0; i--) if (G.t >= timers[i].t) { const f = timers[i].fn; timers.splice(i, 1); f(); }
+}
 
 // ---------------- melee sound: what's swung, at what ----------------
 const WEAPON_SOUND = { sword: 'blade', dagger: 'dagger', axe: 'axe', club: 'blunt', hammer: 'blunt', pick: 'blunt', staff: 'staff' };
@@ -58,33 +65,29 @@ export function materialOf(u) {
   return 'leather';
 }
 /**
- * Play a melee strike between two units. outcome: hit | crit | miss | parry; style: normal | heavy |
- * rend | execute | charge. Sounds near the player are positional; the player's own fights are not.
+ * A melee swing landed (or missed). outcome: hit | crit | miss | parry; style: normal | heavy |
+ * rend | execute | charge. The view plays the matching weapon-on-armour sound.
  */
-export function strikeSound(src, tgt, outcome = 'hit', style = 'normal') {
-  const p = G.player, mine = src === p || tgt === p;
-  if (!mine && (!tgt || dist2d(tgt.pos, p.pos) > 45)) return;
-  sfx('strike', { weapon: weaponOf(src), target: materialOf(tgt), outcome, style, pos: mine ? null : tgt.pos, vol: mine ? 1 : 0.7, contact: src && src.kind === 'mob' ? 0.2 : 0.15 });
-}
+export function strike(src, tgt, outcome = 'hit', style = 'normal') { emit('strike', src, tgt, outcome, style); }
 
 // ======================================================================
 // Units
 // ======================================================================
-export function attachModel(u, model) {
-  u.model = model; u.mesh = model.group;
-  u.mesh.position.copy(u.pos); u.mesh.rotation.y = u.yaw;
-  G.scene.add(u.mesh);
-  const r = (u.radius || 0.6) + 0.35, h = Math.max(1.2, model.height);
-  const s = u.mesh.scale.x;
-  const hb = new THREE.Mesh(new THREE.CylinderGeometry(r / s, r / s, h / s, 8), HITMAT);
-  hb.position.y = h / s / 2; hb.userData.unit = u;
-  u.mesh.add(hb); u.hitbox = hb;
-  G.pickables.push(hb);
+/** Put a unit (or world object) into the world and announce it, so the view can give it a model. */
+export function addUnit(u) {
+  G.units.push(u);
+  emit('spawn', u);
+  return u;
+}
+export function removeUnit(u) {
+  const i = G.units.indexOf(u); if (i >= 0) G.units.splice(i, 1);
+  if (G.target === u) setTarget(null);
+  emit('despawn', u);
 }
 
-function baseUnit(o) {
+export function baseUnit(o) {
   return Object.assign({
-    id: uid++, auras: [], dead: false, yaw: 0, radius: 0.6, attackStart: -10, cast: null,
+    id: uid++, auras: [], dead: false, hidden: false, yaw: 0, radius: 0.6, attackStart: -10, cast: null,
     pos: new THREE.Vector3(), moveSpeed: 0,
   }, o);
 }
@@ -117,7 +120,7 @@ export function tickAuras(u) {
         if (u.dead) break;
       }
     }
-    if (G.t >= a.end) { u.auras.splice(u.auras.indexOf(a), 1); changed = true; if (u === G.player && a.buff) UI.chat(`${a.name} fades from you.`, 'sys'); }
+    if (G.t >= a.end) { u.auras.splice(u.auras.indexOf(a), 1); changed = true; if (u === G.player && a.buff) emit('chat', `${a.name} fades from you.`, 'sys'); }
   }
   if (changed && u === G.player) recalcStats();
 }
@@ -125,7 +128,7 @@ export function tickAuras(u) {
 function heal(u, amt, quiet) {
   const before = u.hp;
   u.hp = Math.min(u.maxHp, u.hp + amt);
-  if (!quiet && u.hp > before) UI.floatText(u, '+' + Math.round(u.hp - before), 'heal');
+  if (!quiet && u.hp > before) emit('float', u, '+' + Math.round(u.hp - before), 'heal');
 }
 
 // ======================================================================
@@ -147,13 +150,14 @@ export function createPlayer(save) {
   const pos = save.pos || START_POS;
   p.pos.set(pos[0], heightAt(pos[0], pos[1]), pos[1]);
   p.yaw = save.yaw ?? Math.PI;
-  rebuildPlayerModel();
+  p.look = playerLook(p);
+  addUnit(p);
   return p;
 }
 
-export function rebuildPlayerModel() {
-  const p = G.player, C = CLASSES[p.cls];
-  if (p.mesh) { G.scene.remove(p.mesh); G.pickables = G.pickables.filter(h => h !== p.hitbox); }
+/** How the player looks: class colours tinted by the equipped gear. */
+function playerLook(p) {
+  const C = CLASSES[p.cls];
   const e = p.equip, mc = { ...C.model };
   const look = {
     skin: mc.skin, hair: mc.hair, shirt: mc.shirt, pants: mc.pants, weapon: mc.weapon,
@@ -169,8 +173,12 @@ export function rebuildPlayerModel() {
   if (e.chest === 'ember_robe') look.cape = 0x8a2a0a;
   const wtype = { grizzik_cleaver: 'axe', militia_axe: 'axe' }[e.weapon];
   if (wtype) look.weapon = wtype;
-  const m = makeHumanoid(look);
-  attachModel(p, m);
+  return look;
+}
+function gearChanged(p) {
+  recalcStats();
+  p.look = playerLook(p);
+  emit('look', p);
 }
 function itemTint(id, fallback) {
   const map = {
@@ -232,7 +240,7 @@ export function setTarget(u) {
   if (G.target === u) return;
   G.target = u;
   if (!u || u.kind !== 'mob' || u.dead) G.player.autoAttack = false;
-  UI.updateTargetFrame(true);
+  emit('refresh', 'target');
 }
 
 export function startAutoAttack() {
@@ -272,8 +280,8 @@ export function useAbility(id) {
     if (p.moving) return err("Can't do that while moving");
     p.cast = { id, name: ab.name, start: G.t, end: G.t + ab.cast, target: t, pos: p.pos.clone() };
     p.gcdEnd = G.t + 1.5;
-    UI.castBar(p.cast);
-    sfx('cast', { dur: ab.cast, school: ab.school });
+    emit('castbar', p.cast);
+    emit('sound', 'cast', { dur: ab.cast, school: ab.school });
     return;
   }
   performAbility(id, t);
@@ -299,13 +307,13 @@ function performAbility(id, t) {
     case 'rend': {
       engage(t, p);
       applyAura(t, { id: 'rend', name: 'Rend', icon: 'blood:#d22', debuff: true, dur: 12, tick: 3, dmg: (30 + L * 6) / 4, src: p, school: 'physical' });
-      p.attackStart = G.t; strikeSound(p, t, 'hit', 'rend'); startAutoAttack();
+      p.attackStart = G.t; strike(p, t, 'hit', 'rend'); startAutoAttack();
       break;
     }
     case 'charge': {
       p.charging = { target: t, until: G.t + 1.2 };
       p.res = Math.min(100, p.res + 15);
-      startAutoAttack(); engage(t, p); sfx('charge');
+      startAutoAttack(); engage(t, p); emit('sound', 'charge');
       break;
     }
     case 'thunder_clap': {
@@ -315,15 +323,15 @@ function performAbility(id, t) {
         if (!m.dead) applyAura(m, { id: 'tc', name: 'Thunder Clap', icon: 'bolt:#ccf', debuff: true, dur: 10, slow: 0.6, src: p });
         n++;
       }
-      ringEffect(p.pos, 0xbbbbff, ab.radius, 0.5); sfx('thunder');
+      ringEffect(p.pos, 0xbbbbff, ab.radius, 0.5); emit('sound', 'thunder');
       break;
     }
     case 'battle_shout':
       applyAura(p, { id: 'battle_shout', name: 'Battle Shout', icon: 'horn:#e93', buff: true, dur: 120, ap: 20 + L * 4 });
-      ringEffect(p.pos, 0xffaa44, 6, 0.6); sfx('shout'); break;
+      ringEffect(p.pos, 0xffaa44, 6, 0.6); emit('sound', 'shout'); break;
     case 'second_wind':
       applyAura(p, { id: 'second_wind', name: 'Second Wind', icon: 'heart:#3c3', buff: true, dur: 6, tick: 1, heal: p.maxHp * 0.35 / 6 });
-      ringEffect(p.pos, 0x44ff66, 3, 0.6); sfx('heal'); break;
+      ringEffect(p.pos, 0x44ff66, 3, 0.6); emit('sound', 'heal'); break;
     case 'execute': {
       const extra = Math.min(30, p.res); p.res -= extra;
       meleeAbility(p, t, 60 + L * 10 + extra * 3, 'Execute'); break;
@@ -339,19 +347,19 @@ function performAbility(id, t) {
       break;
     case 'arcane_ward':
       applyAura(p, { id: 'ward', name: 'Arcane Ward', icon: 'shield:#a6e', buff: true, dur: 30, absorb: 30 + L * 12 });
-      sfx('ward'); break;
+      emit('sound', 'ward'); break;
     case 'flame_burst':
       dealDamage(p, t, (16 + L * 5 + sp * 0.6) * rand(0.9, 1.1), { school: 'fire', crit: crit(), ability: 'Flame Burst' });
-      burstEffect(t.pos, 0xff6a1a); sfx('fire'); break;
+      burstEffect(t.pos, 0xff6a1a); emit('sound', 'fire'); break;
     case 'mana_surge':
       applyAura(p, { id: 'mana_surge', name: 'Mana Surge', icon: 'sparkle:#6af', buff: true, dur: 6, tick: 1, mana: p.maxRes * 0.45 / 6 });
-      ringEffect(p.pos, 0x4488ff, 3, 0.6); sfx('heal'); break;
+      ringEffect(p.pos, 0x4488ff, 3, 0.6); emit('sound', 'heal'); break;
     case 'frost_nova': {
       for (const m of G.mobs) if (!m.dead && m.state !== 'evade' && dist2d(m.pos, p.pos) <= ab.radius + m.radius) {
         dealDamage(p, m, (10 + L * 2) * rand(0.9, 1.1), { school: 'frost', crit: crit(), ability: 'Frost Nova' });
         if (!m.dead) applyAura(m, { id: 'nova', name: 'Frost Nova', icon: 'nova:#9df', debuff: true, dur: 6, root: true, src: p });
       }
-      ringEffect(p.pos, 0x99ddff, ab.radius, 0.6); sfx('frost');
+      ringEffect(p.pos, 0x99ddff, ab.radius, 0.6); emit('sound', 'frost');
       break;
     }
     case 'pyroblast':
@@ -362,21 +370,21 @@ function performAbility(id, t) {
       });
       break;
   }
-  UI.refreshActionBar();
+  emit('refresh', 'actionbar');
 }
 
 function meleeAbility(p, t, dmg, name) {
   p.attackStart = G.t;
   startAutoAttack();
   const style = name === 'Execute' ? 'execute' : 'heavy';
-  if (Math.random() < 0.05) { UI.floatText(t, 'Miss', 'miss'); engage(t, p); strikeSound(p, t, 'miss', style); return; }
+  if (Math.random() < 0.05) { emit('float', t, 'Miss', 'miss'); engage(t, p); strike(p, t, 'miss', style); return; }
   const c = Math.random() < p.stats.crit;
   dealDamage(p, t, dmg * (c ? 2 : 1), { school: 'physical', crit: c, ability: name });
-  strikeSound(p, t, c ? 'crit' : 'hit', style);
+  strike(p, t, c ? 'crit' : 'hit', style);
 }
 
 function finishCast() {
-  const p = G.player, c = p.cast; p.cast = null; UI.castBar(null); stopCast();
+  const p = G.player, c = p.cast; p.cast = null; emit('castbar', null);
   if (c.id === '_collect') { collectObject(c.obj); return; }
   if (c.id === '_gather') { finishGather(c.node); return; }
   if (c.id === '_craft') { finishCraft(c.recipe); return; }
@@ -390,7 +398,7 @@ function finishCast() {
 export function interruptCast(reason) {
   const p = G.player;
   if (!p.cast) return;
-  p.cast = null; p.craftLeft = 0; UI.castBar(null, reason || 'Interrupted'); stopCast();
+  p.cast = null; p.craftLeft = 0; emit('castbar', null, reason || 'Interrupted');
 }
 
 // ======================================================================
@@ -406,13 +414,12 @@ export function dealDamage(src, tgt, amount, o = {}) {
   if (tgt.def && tgt.def.dummy) {
     // training dummies soak everything, wobble, and count strikes for quests
     const amt = Math.max(1, Math.round(amount));
-    if (src === G.player) { UI.floatText(tgt, String(amt), (o.crit ? 'crit ' : '') + (o.dot ? 'dot ' : '') + (o.school || 'physical')); if (!o.dot) questProgress('hit', 'dummy'); G.player.lastCombat = G.t; }
+    if (src === G.player) { emit('float', tgt, String(amt), (o.crit ? 'crit ' : '') + (o.dot ? 'dot ' : '') + (o.school || 'physical')); if (!o.dot) questProgress('hit', 'dummy'); G.player.lastCombat = G.t; }
     tgt.hp = Math.max(1, tgt.hp - amt); tgt.lastHit = G.t;
-    if (tgt.model) flinch(tgt.model, 1);
-    if ((o.school || 'physical') === 'physical' && !o.dot) FX.burst(tgt.pos, 0xe8d8a0, 6, { y: 1.3, size: 0.15, speed: 3, life: 0.4, flash: false, gravity: 9 });
+    emit('hit', tgt, { amount: amt, crit: !!o.crit, school: o.school || 'physical', dot: !!o.dot, src });
     return amt;
   }
-  if (tgt.kind === 'mob' && tgt.state === 'evade') { if (src === G.player) UI.floatText(tgt, 'Evade', 'miss'); return 0; }
+  if (tgt.kind === 'mob' && tgt.state === 'evade') { if (src === G.player) emit('float', tgt, 'Evade', 'miss'); return 0; }
   let amt = amount;
   if (o.school === 'physical' && !o.noArmor) amt *= 1 - armorReduction(tgt, src ? src.level : 1);
   amt = Math.max(1, Math.round(amt));
@@ -425,25 +432,21 @@ export function dealDamage(src, tgt, amount, o = {}) {
   }
   tgt.hp -= amt;
   const p = G.player;
-  if (amt > 0 && tgt.model && !o.dot) {
-    flinch(tgt.model, o.crit ? 1 : 0.6);
-    if ((o.school || 'physical') === 'physical' && dist2d(tgt.pos, p.pos) < 60)
-      FX.burst(tgt.pos, o.crit ? 0xffd070 : 0xfff0d0, o.crit ? 14 : 7, { y: tgt.model.height * 0.6, size: 0.16, speed: 4, life: 0.35, flash: false, gravity: 9 });
-  }
+  if (amt > 0) emit('hit', tgt, { amount: amt, crit: !!o.crit, school: o.school || 'physical', dot: !!o.dot, src });
   if (tgt === p) {
     const txt = amt > 0 ? '-' + amt : 'Absorb';
-    UI.floatText(tgt, txt + (absorbed && amt > 0 ? ` (${absorbed} absorbed)` : ''), o.crit ? 'pdmg crit' : 'pdmg');
+    emit('float', tgt, txt + (absorbed && amt > 0 ? ` (${absorbed} absorbed)` : ''), o.crit ? 'pdmg crit' : 'pdmg');
     if (p.cls === 'warrior') p.res = Math.min(100, p.res + amt / p.maxHp * 70);
     removeAura(p, a => a.food || a.drink);
     p.lastCombat = G.t;
-    if (o.ability) UI.chat(`${src.name}'s ${o.ability} hits you for ${amt}${o.crit ? ' (critical)' : ''}.`, 'cmb-in');
+    if (o.ability) emit('chat', `${src.name}'s ${o.ability} hits you for ${amt}${o.crit ? ' (critical)' : ''}.`, 'cmb-in');
   } else {
-    if (src === p) UI.floatText(tgt, absorbed && !amt ? 'Absorb' : String(amt), (o.crit ? 'crit ' : '') + (o.dot ? 'dot ' : '') + (o.school || 'physical'));
+    if (src === p) emit('float', tgt, absorbed && !amt ? 'Absorb' : String(amt), (o.crit ? 'crit ' : '') + (o.dot ? 'dot ' : '') + (o.school || 'physical'));
     // the first attacker "tags" a mob and gets the kill credit
     if (tgt.kind === 'mob' && src && (src === p || src.kind === 'bot') && !tgt.tapper) tgt.tapper = src;
     if (src === p) {
       tgt.tapped = tgt.tapper === p; p.lastCombat = G.t;
-      if (o.ability || o.tickName) UI.chat(`Your ${o.ability || o.tickName} ${o.crit ? 'crits' : 'hits'} ${tgt.name} for ${amt}.`, 'cmb-out');
+      if (o.ability || o.tickName) emit('chat', `Your ${o.ability || o.tickName} ${o.crit ? 'crits' : 'hits'} ${tgt.name} for ${amt}.`, 'cmb-out');
     }
     if (tgt.kind === 'mob') {
       engage(tgt, src);
@@ -456,7 +459,7 @@ export function dealDamage(src, tgt, amount, o = {}) {
 
 function killUnit(u, killer) {
   u.hp = 0; u.dead = true; u.cast = null;
-  if (dist2d(u.pos, G.player.pos) < 70) { const at = u.pos.clone(); setTimeout(() => FX.dust(at, 10, 1.0), 380); }
+  emit('death', u, killer);
   if (u.kind === 'player') return playerDied();
   if (u.kind === 'bot') return botDied(u, killer);
   u.auras = [];
@@ -468,17 +471,12 @@ function killUnit(u, killer) {
   for (const o of G.mobs) if (o.target === u && o.state === 'combat' && o !== u) o.target = null;
   if (u.tapper && u.tapper.kind === 'bot') botKill(u.tapper, u);
   if (u.tapper === p) {
-    UI.chat(`${u.name} dies.`, 'cmb-out');
+    emit('chat', `${u.name} dies.`, 'cmb-out');
     giveXP(mobXP(u), u);
     questKill(u.type);
     u.loot = rollLoot(u);
     if (!u.loot.money && !u.loot.items.length) u.loot = null;
   } else u.loot = null;
-  // only for your own kills (or ones right next to you), not every bot kill across the map
-  if (u.tapper === p || dist2d(u.pos, p.pos) < 20) {
-    sfx('kill', { pos: u.pos });
-    if (u.def.beast && u.def.model !== 'crab') sfx('yelp', { pos: u.pos, vol: 0.8 });
-  }
 }
 
 export function mobXP(u) {
@@ -494,14 +492,14 @@ function giveXP(n, from) {
   const p = G.player;
   if (!n || p.level >= MAX_LEVEL) return;
   p.xp += n;
-  if (from) { UI.floatText(p, `+${n} XP`, 'xp'); UI.chat(`${from.name} dies, you gain ${n} experience.`, 'xp'); }
-  else UI.chat(`You gain ${n} experience.`, 'xp');
+  if (from) { emit('float', p, `+${n} XP`, 'xp'); emit('chat', `${from.name} dies, you gain ${n} experience.`, 'xp'); }
+  else emit('chat', `You gain ${n} experience.`, 'xp');
   while (p.level < MAX_LEVEL && p.xp >= XP_TABLE[p.level]) {
     p.xp -= XP_TABLE[p.level];
     levelUp();
   }
   if (p.level >= MAX_LEVEL) p.xp = 0;
-  UI.updateXP();
+  emit('refresh', 'xp');
 }
 
 function levelUp() {
@@ -510,15 +508,11 @@ function levelUp() {
   p.level++;
   recalcStats();
   p.hp = p.maxHp; if (p.cls === 'mage') p.res = p.maxRes;
-  UI.chat(`Congratulations, you have reached level ${p.level}!`, 'level');
-  UI.chat(`You gain ${p.maxHp - old.maxHp} health, ${p.stats.str - old.str} Strength, ${p.stats.sta - old.sta} Stamina, ${p.stats.int - old.int} Intellect.`, 'level');
-  for (const id of CLASSES[p.cls].abilities) if (ABILITIES[id].level === p.level) UI.chat(`You have learned a new ability: ${ABILITIES[id].name}.`, 'level');
-  UI.bigText(`Level ${p.level}!`, 'level');
-  pillarEffect(p.pos, 0xffd84a);
-  sfx('levelup');
+  emit('chat', `Congratulations, you have reached level ${p.level}!`, 'level');
+  emit('chat', `You gain ${p.maxHp - old.maxHp} health, ${p.stats.str - old.str} Strength, ${p.stats.sta - old.sta} Stamina, ${p.stats.int - old.int} Intellect.`, 'level');
+  for (const id of CLASSES[p.cls].abilities) if (ABILITIES[id].level === p.level) emit('chat', `You have learned a new ability: ${ABILITIES[id].name}.`, 'level');
+  emit('levelup', p);
   onPlayerLevel(p.level);
-  UI.refreshActionBar(true);
-  UI.refreshAll();
   saveGame();
 }
 
@@ -526,10 +520,9 @@ function playerDied() {
   const p = G.player;
   p.autoAttack = false; p.auras = []; recalcStats();
   for (const m of G.mobs) if (m.state === 'combat' && m.target === p) startEvade(m);
-  UI.chat('You have died.', 'sys');
+  emit('chat', 'You have died.', 'sys');
   onPlayerDeath();
-  UI.showDeath(true);
-  sfx('death');
+  emit('deathScreen', true);
 }
 
 export function releaseSpirit() {
@@ -538,11 +531,10 @@ export function releaseSpirit() {
   p.hp = Math.floor(p.maxHp * 0.5); p.res = p.cls === 'mage' ? Math.floor(p.maxRes * 0.5) : 0;
   p.pos.set(GRAVEYARD[0], heightAt(GRAVEYARD[0], GRAVEYARD[1]), GRAVEYARD[1]);
   p.vy = 0; p.yaw = Math.PI; p.cast = null; p.charging = null;
-  p.model.body.rotation.set(0, 0, 0); p.model.body.position.y = 0;
-  UI.showDeath(false);
+  emit('deathScreen', false);
   setTarget(null);
   pillarEffect(p.pos, 0xaaddff);
-  UI.chat('Your spirit returns to Ashford chapel.', 'sys');
+  emit('chat', 'Your spirit returns to Ashford chapel.', 'sys');
 }
 
 // ======================================================================
@@ -589,9 +581,7 @@ function spawnMob(sp) {
   m.level = randi(def.lv[0], def.lv[1]);
   mobStats(m);
   m.pos.set(x, heightAt(x, z), z); m.yaw = rand(0, Math.PI * 2);
-  attachModel(m, makeModelFor(def));
-  G.mobs.push(m); G.units.push(m);
-  UI.createNameplate(m);
+  G.mobs.push(m); addUnit(m);
   return m;
 }
 
@@ -599,8 +589,7 @@ function respawnMob(m) {
   const [x, z] = findSpawnPoint(m.spawn);
   m.home.set(x, 0, z); m.pos.set(x, heightAt(x, z), z);
   m.level = randi(m.def.lv[0], m.def.lv[1]); mobStats(m);
-  m.dead = false; m.state = 'idle'; m.tapped = false; m.tapper = null; m.loot = null; m.auras = []; m.cast = null; m.target = null;
-  m.mesh.visible = true; m.model.body.rotation.set(0, 0, 0); m.model.body.position.set(0, 0, 0);
+  m.dead = false; m.hidden = false; m.state = 'idle'; m.tapped = false; m.tapper = null; m.loot = null; m.auras = []; m.cast = null; m.target = null;
   if (G.target === m) setTarget(null);
 }
 
@@ -614,7 +603,7 @@ export function engage(m, src) {
   if (m.state === 'combat' || m.state === 'evade') return;
   const p = src && (src.kind === 'player' || src.kind === 'bot') ? src : G.player;
   if (p.dead) return;
-  if (dist2d(m.pos, G.player.pos) < 40) sfx('aggro', { kind: m.def.model === 'human' || m.def.model === 'goblin' ? 'humanoid' : m.def.model, pos: m.pos, vol: 0.9 });
+  emit('aggro', m);
   m.state = 'combat'; m.target = p; m.nextSwing = G.t + 0.6; m.specialAt = G.t + rand(4, 8); m.combatStart = G.t;
   m.wanderTo = null;
   // social aggro (at most one nearby friend joins)
@@ -636,17 +625,13 @@ export function startEvade(m) {
 function updateMob(m, dt) {
   const p = G.player;
   if (m.state === 'dead') {
-    if (G.t > m.corpseUntil && m.mesh.visible) { m.mesh.visible = false; if (G.target === m) setTarget(null); }
+    if (G.t > m.corpseUntil && !m.hidden) { m.hidden = true; if (G.target === m) setTarget(null); }
     if (G.t >= m.respawnAt) respawnMob(m);
-    animateModel(m.model, dt, { dead: true }, G.t);
-    m.mesh.position.copy(m.pos);
     return;
   }
   if (m.def.dummy) {
     m.auras = m.auras.filter(a => a.end > G.t);
     if (G.t - (m.lastHit || 0) > 4) m.hp = m.maxHp;
-    m.mesh.position.copy(m.pos); m.mesh.rotation.y = m.yaw;
-    animateModel(m.model, dt, { speed: 0, attack: -1 }, G.t);
     return;
   }
   tickAuras(m);
@@ -704,9 +689,9 @@ function updateMob(m, dt) {
         if (inMelee && G.t >= m.nextSwing) {
           m.nextSwing = G.t + m.atkSpeed;
           m.attackStart = G.t;
-          if (Math.random() < 0.06) { if (isPlayer) UI.floatText(p, 'Miss', 'miss'); strikeSound(m, p, 'miss'); }
-          else if (p.cls === 'warrior' && Math.random() < 0.05) { if (isPlayer) UI.floatText(p, 'Parry', 'miss'); strikeSound(m, p, m.def.beast ? 'hit' : 'parry'); }
-          else { const big = m.def.elite && Math.random() < 0.25; dealDamage(m, p, rand(m.dmg[0], m.dmg[1]), { school: 'physical' }); strikeSound(m, p, big ? 'crit' : 'hit'); }
+          if (Math.random() < 0.06) { if (isPlayer) emit('float', p, 'Miss', 'miss'); strike(m, p, 'miss'); }
+          else if (p.cls === 'warrior' && Math.random() < 0.05) { if (isPlayer) emit('float', p, 'Parry', 'miss'); strike(m, p, m.def.beast ? 'hit' : 'parry'); }
+          else { const big = m.def.elite && Math.random() < 0.25; dealDamage(m, p, rand(m.dmg[0], m.dmg[1]), { school: 'physical' }); strike(m, p, big ? 'crit' : 'hit'); }
         }
       }
       // special abilities
@@ -716,10 +701,10 @@ function updateMob(m, dt) {
         if (sp.radius) {
           if (dp <= sp.radius) dealDamage(m, p, rand(m.dmg[0], m.dmg[1]) * sp.dmg, { school: 'physical', ability: sp.name });
           ringEffect(m.pos, 0xcc9944, sp.radius, 0.6);
-          if (isPlayer || dist2d(m.pos, G.player.pos) < 40) { if (isPlayer || dist2d(m.pos, G.player.pos) < 18) sfx('thunder'); UI.chat(`${m.name} uses ${sp.name}!`, 'cmb-in'); }
+          if (isPlayer || dist2d(m.pos, G.player.pos) < 40) { if (isPlayer || dist2d(m.pos, G.player.pos) < 18) emit('sound', 'thunder'); emit('chat', `${m.name} uses ${sp.name}!`, 'cmb-in'); }
         } else if (sp.dot && inMelee) {
           applyAura(p, { id: 'poison', name: sp.name, icon: 'poison:#6c3', debuff: true, dur: 9, tick: 3, dmg: rand(m.dmg[0], m.dmg[1]) * sp.dot / 3 * 1.0, src: m, school: 'nature' });
-          if (isPlayer) UI.chat(`${m.name} uses ${sp.name}!`, 'cmb-in');
+          if (isPlayer) emit('chat', `${m.name} uses ${sp.name}!`, 'cmb-in');
         }
       }
       // separation between combat mobs
@@ -743,11 +728,6 @@ function updateMob(m, dt) {
   // ground
   m.pos.y = heightAt(m.pos.x, m.pos.z);
   m.moveSpeed = moveSpeed;
-  m.mesh.position.copy(m.pos);
-  m.mesh.rotation.y = m.yaw;
-  const atk = G.t - m.attackStart < 0.5 ? (G.t - m.attackStart) / 0.5 : -1;
-  animateModel(m.model, dt, { speed: moveSpeed, attack: atk, cast: !!m.cast }, G.t);
-  castFx(m);
 }
 
 export function turnTo(yaw, target, k) {
@@ -787,20 +767,20 @@ export function openLoot(m) {
   G.loot = m;
   if (m.loot.money) {
     p.money += m.loot.money;
-    UI.chat(`You loot ${UI.moneyStr(m.loot.money, true)}.`, 'loot');
-    m.loot.money = 0; sfx('coin');
+    emit('chat', `You loot ${moneyText(m.loot.money)}.`, 'loot');
+    m.loot.money = 0; emit('sound', 'coin');
   }
-  if (!m.loot.items.length) { m.loot = null; G.loot = null; UI.closeLoot(); UI.refreshAll(); return; }
-  UI.openLoot(m);
+  if (!m.loot.items.length) { m.loot = null; G.loot = null; emit('lootWindow', null); emit('refresh', 'all'); return; }
+  emit('lootWindow', m);
 }
 export function takeLoot(i) {
   const m = G.loot; if (!m || !m.loot) return;
   const e = m.loot.items[i]; if (!e) return;
   if (!addItem(e.id, e.count)) return err('Inventory is full');
   m.loot.items.splice(i, 1);
-  sfx('loot');
-  if (!m.loot.items.length) { m.loot = null; G.loot = null; UI.closeLoot(); }
-  else UI.openLoot(m);
+  emit('sound', 'loot');
+  if (!m.loot.items.length) { m.loot = null; G.loot = null; emit('lootWindow', null); }
+  else emit('lootWindow', m);
 }
 
 function addItemTo(p, id, n = 1) {
@@ -817,21 +797,21 @@ export function addItem(id, n = 1) {
   const p = G.player;
   if (!addItemTo(p, id, n)) return false;
   const it = ITEMS[id];
-  UI.chat(`You receive item: [${it.name}]${n > 1 ? ' x' + n : ''}.`, 'loot', it.q);
+  emit('chat', `You receive item: [${it.name}]${n > 1 ? ' x' + n : ''}.`, 'loot', it.q);
   {
     for (const qid in p.quests) {
       const q = QUESTS[qid];
       q.obj.forEach(o => {
         if (o.type === 'collect' && o.item === id) {
           const c = Math.min(o.count, bagCount(id));
-          UI.chat(`${o.label}: ${c}/${o.count}`, 'quest');
-          UI.questToast(`${o.label}: ${c}/${o.count}`);
+          emit('chat', `${o.label}: ${c}/${o.count}`, 'quest');
+          emit('toast', `${o.label}: ${c}/${o.count}`);
           if (questComplete(qid)) questDoneNotify(qid);
         }
       });
     }
   }
-  UI.refreshAll();
+  emit('refresh', 'all');
   return true;
 }
 export function bagCount(id) { return G.player.bag.reduce((a, s) => a + (s && s.id === id ? s.count : 0), 0); }
@@ -852,14 +832,13 @@ export function useBagItem(i) {
   const p = G.player, s = p.bag[i];
   if (!s || p.dead) return;
   const it = ITEMS[s.id];
-  if (UI.vendorOpen()) return sellItem(i);
   if (it.slot) {
     if (!canEquip(s.id)) return err('You cannot equip that item');
     const old = p.equip[it.slot];
     p.equip[it.slot] = s.id;
     p.bag[i] = old ? { id: old, count: 1 } : null;
-    recalcStats(); rebuildPlayerModel(); sfx('equip');
-    UI.refreshAll();
+    gearChanged(p); emit('sound', 'equip');
+    emit('refresh', 'all');
     return;
   }
   if (it.use) {
@@ -867,12 +846,12 @@ export function useBagItem(i) {
     if (it.use.potion) {
       if (G.t < p.potionCd) return err('Item is not ready yet');
       if (it.use.mana && p.cls !== 'mage') return err('You have no mana to restore');
-      p.potionCd = G.t + 60; sfx('heal');
+      p.potionCd = G.t + 60; emit('sound', 'heal');
       if (it.use.heal) heal(p, it.use.heal);
-      if (it.use.mana) { p.res = Math.min(p.maxRes, p.res + it.use.mana); UI.floatText(p, '+' + it.use.mana, 'xp'); }
+      if (it.use.mana) { p.res = Math.min(p.maxRes, p.res + it.use.mana); emit('float', p, '+' + it.use.mana, 'xp'); }
     } else if (it.use.elixir) {
       applyAura(p, { id: 'elixir_' + Object.keys(it.use.elixir)[0], name: it.name, icon: it.icon, buff: true, dur: it.use.dur, stats: it.use.elixir });
-      sfx('ward');
+      emit('sound', 'ward');
     } else {
       if (p.inCombat) return err("You can't do that while in combat");
       if (p.moving) return err("Can't do that while moving");
@@ -881,7 +860,7 @@ export function useBagItem(i) {
       p.autoAttack = false;
     }
     s.count--; if (!s.count) p.bag[i] = null;
-    UI.refreshAll();
+    emit('refresh', 'all');
   }
 }
 
@@ -890,34 +869,34 @@ export function unequip(slot) {
   if (!id) return;
   if (!addItemTo(p, id, 1)) return err('Inventory is full');
   p.equip[slot] = null;
-  recalcStats(); rebuildPlayerModel(); sfx('equip'); UI.refreshAll();
+  gearChanged(p); emit('sound', 'equip'); emit('refresh', 'all');
 }
 
 export function buyItem(id) {
   const p = G.player, it = ITEMS[id];
   if (p.money < it.buy) return err("You don't have enough money");
   if (!addItemTo(p, id, 1)) return err('Inventory is full');
-  p.money -= it.buy; sfx('coin');
-  UI.chat(`You purchase [${it.name}].`, 'loot', it.q);
-  UI.refreshAll();
+  p.money -= it.buy; emit('sound', 'coin');
+  emit('chat', `You purchase [${it.name}].`, 'loot', it.q);
+  emit('refresh', 'all');
 }
 export function sellItem(i) {
   const p = G.player, s = p.bag[i];
   if (!s) return;
   const it = ITEMS[s.id];
   if (it.questItem || !it.sell) return err('The merchant is not interested');
-  p.money += it.sell * s.count; p.bag[i] = null; sfx('coin');
-  UI.chat(`You sell [${it.name}]${s.count > 1 ? ' x' + s.count : ''} for ${UI.moneyStr(it.sell * s.count, true)}.`, 'loot');
-  UI.refreshAll();
+  p.money += it.sell * s.count; p.bag[i] = null; emit('sound', 'coin');
+  emit('chat', `You sell [${it.name}]${s.count > 1 ? ' x' + s.count : ''} for ${moneyText(it.sell * s.count)}.`, 'loot');
+  emit('refresh', 'all');
 }
 export function sellJunk() {
   const p = G.player;
   let total = 0;
   p.bag.forEach((s, i) => { if (s && ITEMS[s.id].q === 'junk') { total += ITEMS[s.id].sell * s.count; p.bag[i] = null; } });
-  if (total) { p.money += total; sfx('coin'); UI.chat(`Sold junk for ${UI.moneyStr(total, true)}.`, 'loot'); }
-  UI.refreshAll();
+  if (total) { p.money += total; emit('sound', 'coin'); emit('chat', `Sold junk for ${moneyText(total)}.`, 'loot'); }
+  emit('refresh', 'all');
 }
-export function destroyItem(i) { G.player.bag[i] = null; UI.refreshAll(); }
+export function destroyItem(i) { G.player.bag[i] = null; emit('refresh', 'all'); }
 
 // ======================================================================
 // Quests
@@ -942,15 +921,15 @@ export function acceptQuest(qid) {
   const p = G.player, q = QUESTS[qid];
   if (questStatus(qid) !== 'available') return;
   p.quests[qid] = { prog: q.obj.map(() => 0) };
-  UI.chat(`Quest accepted: ${q.name}`, 'quest');
-  sfx('questAccept');
-  UI.refreshAll(); updateMarkers(); saveGame();
+  emit('chat', `Quest accepted: ${q.name}`, 'quest');
+  emit('sound', 'questAccept');
+  emit('refresh', 'all'); updateMarkers(); saveGame();
 }
 export function abandonQuest(qid) {
   const p = G.player;
   delete p.quests[qid];
-  UI.chat(`${QUESTS[qid].name} abandoned.`, 'quest');
-  UI.refreshAll(); updateMarkers(); saveGame();
+  emit('chat', `${QUESTS[qid].name} abandoned.`, 'quest');
+  emit('refresh', 'all'); updateMarkers(); saveGame();
 }
 export function turnInQuest(qid, choice) {
   const p = G.player, q = QUESTS[qid];
@@ -959,22 +938,22 @@ export function turnInQuest(qid, choice) {
   if (rewards && rewards.length) {
     const id = rewards[choice ?? 0];
     if (!addItemTo(p, id, 1)) return err('Inventory is full');
-    UI.chat(`You receive item: [${ITEMS[id].name}].`, 'loot', ITEMS[id].q);
+    emit('chat', `You receive item: [${ITEMS[id].name}].`, 'loot', ITEMS[id].q);
   }
   for (const o of q.obj) if (o.type === 'collect') removeItem(o.item, o.count);
   delete p.quests[qid];
   p.done.push(qid);
-  if (q.money) { p.money += q.money; UI.chat(`You receive ${UI.moneyStr(q.money, true)}.`, 'loot'); }
-  UI.chat(`${q.name} completed.`, 'quest');
+  if (q.money) { p.money += q.money; emit('chat', `You receive ${moneyText(q.money)}.`, 'loot'); }
+  emit('chat', `${q.name} completed.`, 'quest');
   if (q.title) {
     p.title = q.title;
-    UI.chat(`You are now known as ${p.name}, ${q.title}!`, 'level');
-    celebrate(30);
+    emit('chat', `You are now known as ${p.name}, ${q.title}!`, 'level');
+    emit('celebrate', 30);
   }
-  UI.bigText('Quest Complete', 'quest');
-  sfx('questDone');
+  emit('bigText', 'Quest Complete', 'quest');
+  emit('sound', 'questDone');
   giveXP(p.level >= MAX_LEVEL ? 0 : q.xp);
-  UI.refreshAll(); updateMarkers(); saveGame();
+  emit('refresh', 'all'); updateMarkers(); saveGame();
 }
 function questKill(type) {
   const p = G.player;
@@ -983,13 +962,13 @@ function questKill(type) {
     q.obj.forEach((o, i) => {
       if (o.type === 'kill' && o.mob.includes(type) && st.prog[i] < o.count) {
         st.prog[i]++;
-        UI.chat(`${o.label}: ${st.prog[i]}/${o.count}`, 'quest');
-        UI.questToast(`${o.label}: ${st.prog[i]}/${o.count}`);
+        emit('chat', `${o.label}: ${st.prog[i]}/${o.count}`, 'quest');
+        emit('toast', `${o.label}: ${st.prog[i]}/${o.count}`);
         if (questComplete(qid)) questDoneNotify(qid);
       }
     });
   }
-  UI.refreshTracker(); updateMarkers();
+  emit('refresh', 'tracker'); updateMarkers();
 }
 /** Advance 'hit' / 'explore' objectives. */
 function questProgress(type, key) {
@@ -1001,13 +980,13 @@ function questProgress(type, key) {
       if (type === 'hit' && !o.mob.includes(key)) return;
       if (type === 'explore' && o.spot !== key) return;
       st.prog[i]++;
-      UI.chat(`${o.label}: ${st.prog[i]}/${o.count}`, 'quest');
-      UI.questToast(`${o.label}: ${st.prog[i]}/${o.count}`);
-      if (type === 'explore') sfx('questObj');
+      emit('chat', `${o.label}: ${st.prog[i]}/${o.count}`, 'quest');
+      emit('toast', `${o.label}: ${st.prog[i]}/${o.count}`);
+      if (type === 'explore') emit('sound', 'questObj');
       if (questComplete(qid)) questDoneNotify(qid);
     });
   }
-  UI.refreshTracker(); updateMarkers();
+  emit('refresh', 'tracker'); updateMarkers();
 }
 let exploreTick = 0;
 function checkExplore() {
@@ -1017,80 +996,25 @@ function checkExplore() {
     const L = LANDMARKS[o.spot]; if (!L) continue;
     if (Math.hypot(p.pos.x - L.pos[0], p.pos.z - L.pos[1]) < L.r) questProgress('explore', o.spot);
   }
-  if (G.waypoint && Math.hypot(p.pos.x - G.waypoint.x, p.pos.z - G.waypoint.z) < 7) { UI.chat(`You have reached ${G.waypoint.name}.`, 'sys'); G.waypoint = null; }
+  if (G.waypoint && Math.hypot(p.pos.x - G.waypoint.x, p.pos.z - G.waypoint.z) < 7) { emit('chat', `You have reached ${G.waypoint.name}.`, 'sys'); G.waypoint = null; }
 }
 function questDoneNotify(qid) {
-  UI.chat(`${QUESTS[qid].name} (Complete)`, 'quest');
-  sfx('questObj');
+  emit('chat', `${QUESTS[qid].name} (Complete)`, 'quest');
+  emit('sound', 'questObj');
   updateMarkers();
 }
 
 // ======================================================================
 // NPCs & world objects
 // ======================================================================
-// Quest markers: solid extruded "!" and "?" glyphs with a dark outline, spinning slowly above the NPC.
-const MARKER_GEO = {};
-function glyphGeometry(ch) {
-  if (MARKER_GEO[ch]) return MARKER_GEO[ch];
-  const shapes = [];
-  if (ch === '!') {
-    // slim tapered stroke with a rounded top
-    const stem = new THREE.Shape();
-    stem.moveTo(-0.045, 0.34); stem.lineTo(0.045, 0.34); stem.lineTo(0.085, 0.86);
-    stem.absarc(0, 0.86, 0.085, 0, Math.PI, false);
-    stem.lineTo(-0.045, 0.34);
-    shapes.push(stem);
-  } else {
-    // a slender hook from the left, over the top, curling down to a short stem
-    const cy = 0.7, R = 0.24, r = 0.155, a0 = Math.PI * 1.05, a1 = -Math.PI * 0.5;
-    const hook = new THREE.Shape();
-    hook.moveTo(Math.cos(a0) * R, cy + Math.sin(a0) * R);
-    hook.absarc(0, cy, R, a0, a1, true);
-    hook.lineTo(0.045, 0.36); hook.lineTo(-0.045, 0.36); hook.lineTo(-0.045, cy - r);
-    hook.absarc(0, cy, r, a1, a0, false);
-    hook.absarc(Math.cos(a0) * (R + r) / 2, cy + Math.sin(a0) * (R + r) / 2, (R - r) / 2, a0 + Math.PI, a0, false); // round the tail
-    shapes.push(hook);
-  }
-  const dot = new THREE.Shape(); dot.absarc(0, 0.14, 0.075, 0, Math.PI * 2, false); shapes.push(dot);
-  const g = new THREE.ExtrudeGeometry(shapes, { depth: 0.06, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.018, bevelSegments: 3, curveSegments: 20 });
-  g.translate(0, -0.5, -0.03); g.computeVertexNormals();
-  return (MARKER_GEO[ch] = g);
-}
-const MARKER_MAT = {
-  gold: new THREE.MeshLambertMaterial({ color: 0xffd44a, emissive: 0xd89400, emissiveIntensity: 1.1 }),
-  grey: new THREE.MeshLambertMaterial({ color: 0xc8c8c8, emissive: 0x5a5a5a }),
-};
-const MARKER_KIND = { avail: ['!', 'gold'], done: ['?', 'gold'], prog: ['?', 'grey'], low: ['!', 'grey'] };
-function makeMarker() {
-  const g = new THREE.Group();
-  g.userData.glyphs = {};
-  for (const ch of ['!', '?']) {
-    const sub = new THREE.Group();
-    const body = new THREE.Mesh(glyphGeometry(ch), MARKER_MAT.gold);
-    sub.add(body); sub.userData.body = body;
-    g.add(sub); g.userData.glyphs[ch] = sub;
-  }
-  g.scale.setScalar(1.3);
-  return g;
-}
-function setMarker(m, kind) {
-  const [ch, mat] = MARKER_KIND[kind];
-  for (const c in m.userData.glyphs) m.userData.glyphs[c].visible = c === ch;
-  m.userData.glyphs[ch].userData.body.material = MARKER_MAT[mat];
-}
-
 export function spawnNPCs() {
   for (const id in NPCS) {
     const d = NPCS[id];
     const n = baseUnit({ kind: 'npc', npcId: id, name: d.name, title: d.title, level: 10, def: d, faction: 'friendly', radius: 0.6 });
     n.pos.set(d.pos[0], heightAt(d.pos[0], d.pos[1]), d.pos[1]); n.yaw = d.rot;
     n.baseYaw = d.rot;
-    attachModel(n, makeHumanoid({ ...d.colors, weapon: d.weapon, scale: d.scale ?? 1 }));
-    const mk = makeMarker();
-    mk.scale.multiplyScalar(1 / n.mesh.scale.x); // same size above small NPCs (Pip) as above everyone else
-    n.mesh.add(mk); n.marker = mk;
-    G.npcs.push(n); G.units.push(n);
-    UI.createNameplate(n);
+    n.look = { ...d.colors, weapon: d.weapon, scale: d.scale ?? 1 };
+    G.npcs.push(n); addUnit(n);
   }
   updateMarkers();
 }
@@ -1106,6 +1030,7 @@ export function npcQuests(npcId) {
   return out;
 }
 
+/** Which quest marker each NPC shows: 'avail' (yellow !), 'done' (yellow ?), 'prog' (grey ?) or null. */
 export function updateMarkers() {
   if (!G.player) return;
   for (const n of G.npcs) {
@@ -1116,9 +1041,7 @@ export function updateMarkers() {
       if (q.giver === n.npcId && st === 'available') kind = 'avail';
       else if (q.turnin === n.npcId && st === 'active' && kind !== 'avail') kind = 'prog';
     }
-    n.marker.visible = !!kind;
     n.questMarker = kind;
-    if (kind) setMarker(n.marker, kind);
   }
 }
 
@@ -1127,48 +1050,14 @@ function updateNPC(n, dt) {
   const d = dist2d(n.pos, p.pos);
   const target = d < 8 ? Math.atan2(p.pos.x - n.pos.x, p.pos.z - n.pos.z) : n.baseYaw;
   n.yaw = turnTo(n.yaw, target, dt * 4);
-  n.mesh.rotation.y = n.yaw;
-  animateModel(n.model, dt, { speed: 0, attack: -1 }, G.t);
-  if (n.marker.visible) {
-    const s = n.mesh.scale.x;
-    n.marker.position.y = (n.model.height + 1.0 + Math.sin(G.t * 2.5) * 0.1) / s;
-    n.marker.rotation.y = G.t * 0.9 - n.mesh.rotation.y; // spin in world space, independent of where the NPC faces
-  }
 }
 
 export function spawnObjects() {
   for (const def of OBJECT_SPAWNS) {
     for (const [x, z] of def.pts) {
-      const g = new THREE.Group();
-      if (def.model === 'cat') {
-        const fur = new THREE.MeshLambertMaterial({ color: 0xd8904a, flatShading: true });
-        const add = (geo, x, y, z, m = fur) => { const k = new THREE.Mesh(geo, m); k.position.set(x, y, z); k.castShadow = true; g.add(k); return k; };
-        add(new THREE.BoxGeometry(0.3, 0.28, 0.6), 0, 0.62, 0);
-        add(new THREE.BoxGeometry(0.28, 0.26, 0.26), 0, 0.82, 0.32);
-        for (const s of [-1, 1]) { const e = add(new THREE.ConeGeometry(0.06, 0.14, 4), s * 0.09, 1.0, 0.32); e.rotation.y = Math.PI / 4; }
-        const tail = add(new THREE.BoxGeometry(0.07, 0.07, 0.5), 0, 0.85, -0.42); tail.rotation.x = -0.9;
-        for (const [x, z] of [[-0.1, 0.2], [0.1, 0.2], [-0.1, -0.2], [0.1, -0.2]]) add(new THREE.BoxGeometry(0.07, 0.22, 0.07), x, 0.45, z);
-        for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.05, 0.05, 0.02), s * 0.07, 0.86, 0.455, new THREE.MeshBasicMaterial({ color: 0x40ff60 }));
-        g.rotation.y = 2.2;
-      } else if (def.item === 'grain_sack') {
-        const s = new THREE.Mesh(new THREE.SphereGeometry(0.55, 7, 5), new THREE.MeshLambertMaterial({ color: 0xc8b080, flatShading: true }));
-        s.scale.set(1, 1.2, 0.85); s.position.y = 0.6; g.add(s);
-        const tie = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.25, 0.3, 6), new THREE.MeshLambertMaterial({ color: 0x8a6a40 }));
-        tie.position.y = 1.3; g.add(tie);
-      } else {
-        const h = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 1.2), new THREE.MeshLambertMaterial({ color: 0x6a4a2a }));
-        h.position.y = 0.12; h.rotation.y = 0.5; g.add(h);
-        const hd = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.1, 0.1), new THREE.MeshLambertMaterial({ color: 0x888888 }));
-        hd.position.set(Math.sin(0.5) * 0.6, 0.12, Math.cos(0.5) * 0.6); hd.rotation.y = 0.5; g.add(hd);
-      }
-      const spark = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), new THREE.MeshBasicMaterial({ color: 0xffe066 }));
-      spark.position.y = 1.9; g.add(spark);
-      const hb = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 1.8, 8), HITMAT); hb.position.y = 0.9; g.add(hb);
-      g.position.set(x, heightAt(x, z) + (def.model === 'cat' ? 0.05 : 0), z);
-      G.scene.add(g);
-      const o = { kind: 'object', def, name: def.name, pos: g.position, mesh: g, spark, active: true, respawnAt: 0 };
-      hb.userData.object = o; G.pickables.push(hb);
+      const o = { id: uid++, kind: 'object', def, name: def.name, pos: new THREE.Vector3(x, heightAt(x, z) + (def.model === 'cat' ? 0.05 : 0), z), active: true, respawnAt: 0 };
       G.objects.push(o);
+      emit('spawn', o);
     }
   }
 }
@@ -1183,119 +1072,50 @@ export function startCollect(o) {
   if (dist2d(p.pos, o.pos) > 5) return err('You are too far away');
   if (p.cast) return;
   p.cast = { id: '_collect', name: 'Collecting', start: G.t, end: G.t + 1.5, obj: o, pos: p.pos.clone() };
-  UI.castBar(p.cast);
+  emit('castbar', p.cast);
 }
 function collectObject(o) {
   if (!objectUsable(o)) return;
   if (!addItem(o.def.item, 1)) return err('Inventory is full');
-  o.active = false; o.mesh.visible = false; o.respawnAt = G.t + 30;
-  sfx('loot');
+  o.active = false; o.respawnAt = G.t + 30;
+  emit('sound', 'loot');
 }
 
 // ======================================================================
-// Effects & projectiles
+// Projectiles & effects
 // ======================================================================
+/** Chest height of a unit, roughly, for where spells start and land. */
+function chest(u) { return (u.def && u.def.scale ? u.def.scale : u.look && u.look.scale ? u.look.scale : 1) * (u.kind === 'mob' && u.def.beast ? 0.7 : 1.25); }
+const PROJ_SPEED = 32;
 export function projectile(src, tgt, color, size, onHit) {
-  const hot = new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.35).multiplyScalar(2.6);
-  const m = new THREE.Mesh(new THREE.IcosahedronGeometry(size * 0.75, 1), new THREE.MeshBasicMaterial({ color: hot }));
-  const glow = new THREE.Mesh(new THREE.IcosahedronGeometry(size * 1.7, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.6), transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }));
-  m.add(glow);
-  m.position.copy(src.pos); m.position.y += (src.model ? src.model.height * 0.7 : 1.5);
-  if (src.model && src.model.handR) { src.model.handR.getWorldPosition(m.position); }
-  G.scene.add(m);
   const hsl = new THREE.Color(color).getHSL({}), school = hsl.h > 0.45 && hsl.h < 0.75 ? 'frost' : hsl.h < 0.15 || hsl.h > 0.9 ? 'fire' : 'arcane';
-  sfx('launch', { school, pos: src === G.player ? null : src.pos, vol: src === G.player ? 1 : 0.7 });
-  G.projectiles.push({ mesh: m, tgt, onHit, speed: 32, color: new THREE.Color(color), size, school, near: dist2d(src.pos, G.player.pos) < 90 });
+  const pr = { id: uid++, src, tgt, onHit, color, size, school, pos: src.pos.clone() };
+  pr.pos.y += chest(src) * 1.1;
+  G.projectiles.push(pr);
+  emit('projectile', pr);
 }
-/** Sparkles around a casting unit's hands. */
-const _hp = new THREE.Vector3();
-export function castFx(u) {
-  if (!u.cast || !u.model || !u.model.handR || u.cast.id === '_collect' || u.cast.id === '_gather' || u.cast.id === '_craft') return;
-  if (dist2d(u.pos, G.player.pos) > 60) return;
-  const id = u.cast.id || '', nm = (u.cast.name || '').toLowerCase();
-  const color = /frost|shard|nova/.test(id + nm) ? 0x8fd8ff : /bolt|fire|pyro|flame/.test(id + nm) ? 0xff7a2a : 0xd9a0ff;
-  for (const h of [u.model.handL, u.model.handR]) { h.getWorldPosition(_hp); FX.channel(_hp, color, 1); }
-}
-function ringEffect(pos, color, radius, dur) {
-  const m = groundRing(0.85, 1, color, 0.8), cx = pos.x, cz = pos.z;
-  m.userData.update(cx, cz, 0.5, 0.15);
-  G.scene.add(m);
-  G.effects.push({ mesh: m, t0: G.t, dur, update: (k) => { m.userData.update(cx, cz, 0.5 + k * radius, 0.15); m.material.opacity = 0.8 * (1 - k); } });
-  if (radius >= 5) FX.ring(pos, color, radius); else FX.spiral(pos, color, 30, 3);
-}
-function burstEffect(pos, color) {
-  const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8, depthWrite: false }));
-  m.position.copy(pos); m.position.y += 1.2; G.scene.add(m);
-  G.effects.push({ mesh: m, t0: G.t, dur: 0.4, update: (k) => { m.scale.setScalar(0.3 + k * 2); m.material.opacity = 0.8 * (1 - k); } });
-  FX.burst(pos, color, 40, { size: 0.45, speed: 8 });
-}
-export function pillarEffect(pos, color, follow = G.player) {
-  FX.spiral(pos, color, 90, 6);
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 14, 16, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }));
-  m.position.copy(pos); m.position.y += 7; G.scene.add(m);
-  G.effects.push({ mesh: m, t0: G.t, dur: 1.8, follow: true, update: (k) => { m.material.opacity = 0.5 * (1 - k); m.scale.set(1 + k, 1, 1 + k); m.position.x = follow.pos.x; m.position.z = follow.pos.z; } });
-}
-
-let wardMesh = null, targetRing = null, lootSparkles = [];
-function updateEffects(dt) {
+const _tp = new THREE.Vector3();
+function updateProjectiles(dt) {
   for (let i = G.projectiles.length - 1; i >= 0; i--) {
     const pr = G.projectiles[i];
-    const tp = pr.tgt.pos.clone(); tp.y += (pr.tgt.model ? pr.tgt.model.height * 0.6 : 1);
-    const d = pr.mesh.position.distanceTo(tp);
+    _tp.copy(pr.tgt.pos); _tp.y += chest(pr.tgt);
+    const d = pr.pos.distanceTo(_tp);
     if (d < 0.6 || pr.tgt.dead && d < 1.5) {
-      G.scene.remove(pr.mesh); G.projectiles.splice(i, 1);
-      if (pr.near) sfx('impact', { school: pr.school, pos: pr.tgt === G.player ? null : pr.tgt.pos });
-      if (pr.near) FX.burst(pr.tgt.pos, pr.color, Math.round(14 + pr.size * 30), { y: pr.tgt.model ? pr.tgt.model.height * 0.6 : 1, size: 0.25 + pr.size * 0.4, speed: 5 });
+      G.projectiles.splice(i, 1);
+      emit('impact', pr);
       if (!pr.tgt.dead || pr.tgt === G.player) pr.onHit();
       continue;
     }
-    pr.mesh.position.add(tp.sub(pr.mesh.position).normalize().multiplyScalar(Math.min(d, pr.speed * dt)));
-    pr.mesh.rotation.x += dt * 8; pr.mesh.rotation.y += dt * 6;
-    if (pr.near) FX.trail(pr.mesh.position, pr.color, pr.size * 1.1);
+    pr.pos.add(_tp.sub(pr.pos).normalize().multiplyScalar(Math.min(d, PROJ_SPEED * dt)));
   }
-  for (let i = G.effects.length - 1; i >= 0; i--) {
-    const e = G.effects[i], k = (G.t - e.t0) / e.dur;
-    if (k >= 1) { G.scene.remove(e.mesh); G.effects.splice(i, 1); continue; }
-    e.update(k);
-  }
-  // ward bubble
-  const p = G.player;
-  const ward = p.auras.find(a => a.absorb);
-  if (!wardMesh) {
-    wardMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(1.4, 1), new THREE.MeshBasicMaterial({ color: 0xbb77ff, transparent: true, opacity: 0.18, depthWrite: false }));
-    G.scene.add(wardMesh);
-  }
-  wardMesh.visible = !!ward && !p.dead;
-  if (ward) { wardMesh.position.copy(p.pos); wardMesh.position.y += 1.1; wardMesh.rotation.y += dt; }
-  // target ring
-  if (!targetRing) {
-    targetRing = groundRing(0.9, 1.05, 0xff3333, 0.85); G.scene.add(targetRing);
-  }
-  const t = G.target;
-  targetRing.visible = !!t && t.mesh && t.mesh.visible;
-  if (targetRing.visible) {
-    const r = (t.radius || 0.6) + 0.5;
-    if (t.pos.y < heightAt(t.pos.x, t.pos.z) - 1) { targetRing.position.set(t.pos.x, t.pos.y + 0.12, t.pos.z); } // swimming: stay at the unit
-    else targetRing.userData.update(t.pos.x, t.pos.z, r);
-    targetRing.material.color.setHex(t.kind === 'mob' ? (t.dead ? 0x888888 : 0xff3333) : 0x33ff55);
-  }
-  // loot sparkles
-  const lootables = G.mobs.filter(m => m.dead && m.loot && m.mesh.visible);
-  while (lootSparkles.length < lootables.length) {
-    const s = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), new THREE.MeshBasicMaterial({ color: 0xffdd55 }));
-    G.scene.add(s); lootSparkles.push(s);
-  }
-  lootSparkles.forEach((s, i) => {
-    const m = lootables[i];
-    s.visible = !!m;
-    if (m) { s.position.set(m.pos.x, m.pos.y + 1.4 + Math.sin(G.t * 3 + i) * 0.15, m.pos.z); s.rotation.y += dt * 3; }
-  });
-  // objects
-  for (const o of G.objects) {
-    if (!o.active && G.t >= o.respawnAt) { o.active = true; o.mesh.visible = true; }
-    o.spark.visible = objectUsable(o);
-    o.spark.rotation.y += dt * 2; o.spark.position.y = 1.9 + Math.sin(G.t * 3) * 0.12;
-  }
+}
+// visual-only effects: the view draws them
+function ringEffect(pos, color, radius, dur) { emit('fx', 'ring', { pos: pos.clone(), color, radius, dur }); }
+function burstEffect(pos, color) { emit('fx', 'burst', { pos: pos.clone(), color }); }
+export function pillarEffect(pos, color, follow = G.player) { emit('fx', 'pillar', { pos: pos.clone(), color, follow }); }
+
+function updateObjects() {
+  for (const o of G.objects) if (!o.active && G.t >= o.respawnAt) o.active = true;
 }
 
 // ======================================================================
@@ -1306,7 +1126,7 @@ export function updatePlayer(dt, input) {
   p.inCombat = !p.dead && G.mobs.some(m => m.state === 'combat' && m.target === p);
   if (p.inCombat) p.lastCombat = G.t;
   tickAuras(p);
-  if (p.dead) { animateModel(p.model, dt, { dead: true }, G.t); p.mesh.position.copy(p.pos); return; }
+  if (p.dead) { p.moveSpeed = 0; return; }
 
   const prev = p.pos.clone();
   let speed = 0;
@@ -1317,7 +1137,7 @@ export function updatePlayer(dt, input) {
     if (t.dead || G.t > p.charging.until || d <= 1.2 + t.radius + p.radius) {
       if (!t.dead && d <= 3 + t.radius) {
         applyAura(t, { id: 'charge_stun', name: 'Charge Stun', icon: 'stun:#ff4', debuff: true, dur: 1.5, stun: true, src: p });
-        strikeSound(p, t, 'hit', 'charge');
+        strike(p, t, 'hit', 'charge');
         engage(t, p);
       }
       p.charging = null;
@@ -1359,7 +1179,7 @@ export function updatePlayer(dt, input) {
     const ty = WATER_Y - 1.35;
     p.pos.y += (ty - p.pos.y) * Math.min(1, dt * 6); p.vy = 0; p.onGround = false;
   } else {
-    if (input.jump && p.onGround) { p.vy = 8.5; p.onGround = false; sfx('jump'); if (p.cast) interruptCast(); }
+    if (input.jump && p.onGround) { p.vy = 8.5; p.onGround = false; emit('sound', 'jump'); if (p.cast) interruptCast(); }
     p.vy -= 24 * dt;
     p.pos.y += p.vy * dt;
     if (p.pos.y <= ground) { p.pos.y = ground; p.vy = 0; p.onGround = true; }
@@ -1380,12 +1200,12 @@ export function updatePlayer(dt, input) {
         else {
           p.nextSwing = G.t + p.stats.wpn[2];
           p.attackStart = G.t;
-          if (Math.random() < 0.06) { UI.floatText(t, 'Miss', 'miss'); engage(t, p); strikeSound(p, t, 'miss'); }
+          if (Math.random() < 0.06) { emit('float', t, 'Miss', 'miss'); engage(t, p); strike(p, t, 'miss'); }
           else {
             const c = Math.random() < p.stats.crit;
             dealDamage(p, t, weaponDamage(p) * (c ? 2 : 1), { school: 'physical', crit: c });
             if (p.cls === 'warrior') p.res = Math.min(100, p.res + (9 + p.level * 0.6) * (c ? 2 : 1));
-            strikeSound(p, t, c ? 'crit' : 'hit');
+            strike(p, t, c ? 'crit' : 'hit');
           }
         }
       }
@@ -1400,25 +1220,7 @@ export function updatePlayer(dt, input) {
     p.res = Math.min(p.maxRes, p.res + p.maxRes * rate * dt);
   } else if (ooc) p.res = Math.max(0, p.res - 2.5 * dt);
 
-  p.mesh.position.copy(p.pos);
-  p.mesh.rotation.y = p.yaw;
-  const atk = G.t - p.attackStart < 0.45 ? (G.t - p.attackStart) / 0.45 : -1;
-  animateModel(p.model, dt, {
-    speed: speed, attack: atk, cast: !!p.cast && p.cast.id !== '_collect' && p.cast.id !== '_gather' && !(p.cast.id === '_craft' && p.cast.recipe[0] !== 'a'), air: !p.onGround && !p.swimming, swim: p.swimming,
-    sit: p.auras.some(a => a.food || a.drink),
-  }, G.t);
-  if (p.swimming) p.model.body.position.y = 0;
-  castFx(p);
-  // footstep dust / landing puffs
-  const step = Math.floor(p.model.phase / Math.PI);
-  if (step !== p.lastStep && Math.abs(speed) > 0.5 && (p.onGround || p.swimming)) {
-    if (p.swimming) sfx('step', { surface: 'water', vol: 0.8 });
-    else { sfx('step', { surface: roadDist(p.pos.x, p.pos.z) < 4 ? 'dirt' : 'grass' }); if (Math.abs(speed) > 4) FX.dust(p.pos, 2, 0.45); }
-  }
-  p.lastStep = step;
-  if (p.onGround && p.wasAir && !p.swimming) { FX.dust(p.pos, 7, 0.6); sfx('land'); }
-  if (p.swimming && !p.wasSwim) sfx('splash');
-  p.wasAir = !p.onGround; p.wasSwim = p.swimming;
+  p.moveSpeed = speed;
 }
 
 // ======================================================================
@@ -1426,6 +1228,7 @@ export function updatePlayer(dt, input) {
 // ======================================================================
 export function updateGame(dt, input) {
   G.t += dt;
+  runTimers();
   updatePlayer(dt, input);
   exploreTick -= dt; if (exploreTick <= 0) { exploreTick = 0.4; checkExplore(); }
   updateCity(dt);
@@ -1437,9 +1240,10 @@ export function updateGame(dt, input) {
   }
   for (const n of G.npcs) updateNPC(n, dt);
   updateBots(dt);
-  updateEffects(dt);
-  if (G.target && G.target.kind === 'mob' && G.target.dead && !G.target.mesh.visible) setTarget(null);
-  if (G.loot && (dist2d(G.loot.pos, G.player.pos) > 7 || !G.loot.loot)) { G.loot = null; UI.closeLoot(); }
+  updateProjectiles(dt);
+  updateObjects();
+  if (G.target && G.target.kind === 'mob' && G.target.dead && G.target.hidden) setTarget(null);
+  if (G.loot && (dist2d(G.loot.pos, G.player.pos) > 7 || !G.loot.loot)) { G.loot = null; emit('lootWindow', null); }
 }
 
 export function spawnWorldUnits() {
@@ -1454,7 +1258,7 @@ export function spawnWorldUnits() {
 export function cycleTarget() {
   const p = G.player;
   const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
-  const cands = G.mobs.filter(m => !m.dead && m.mesh.visible && dist2d(m.pos, p.pos) < 40).filter(m => {
+  const cands = G.mobs.filter(m => !m.dead && !m.hidden && dist2d(m.pos, p.pos) < 40).filter(m => {
     const dx = m.pos.x - p.pos.x, dz = m.pos.z - p.pos.z, d = Math.hypot(dx, dz) || 1;
     return (dx * fx + dz * fz) / d > 0.2 || d < 6;
   }).sort((a, b) => dist2d(a.pos, p.pos) - dist2d(b.pos, p.pos));
@@ -1466,6 +1270,9 @@ export function cycleTarget() {
 // ======================================================================
 // Save / load
 // ======================================================================
+// Saves go to the browser's localStorage when there is one; a server would plug in its own store.
+const storage = { get: (k) => globalThis.localStorage?.getItem(k), set: (k, v) => globalThis.localStorage?.setItem(k, v), del: (k) => globalThis.localStorage?.removeItem(k) };
+export function setStorage(s) { Object.assign(storage, s); }
 export function saveGame() {
   const p = G.player; if (!p) return;
   const data = {
@@ -1473,9 +1280,9 @@ export function saveGame() {
     bag: p.bag, equip: p.equip, quests: p.quests, done: p.done, title: p.title || null, prof: p.prof || {},
     pos: p.dead ? GRAVEYARD : [p.pos.x, p.pos.z], yaw: p.yaw,
   };
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch (e) { /* storage unavailable */ }
+  try { storage.set(SAVE_KEY, JSON.stringify(data)); } catch (e) { /* storage unavailable */ }
 }
 export function loadSave() {
-  try { const s = localStorage.getItem(SAVE_KEY); return s ? JSON.parse(s) : null; } catch (e) { return null; }
+  try { const s = storage.get(SAVE_KEY); return s ? JSON.parse(s) : null; } catch (e) { return null; }
 }
-export function deleteSave() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* ignore */ } }
+export function deleteSave() { try { storage.del(SAVE_KEY); } catch (e) { /* ignore */ } }

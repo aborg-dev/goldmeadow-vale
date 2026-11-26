@@ -1,61 +1,17 @@
 // Professions: herb & ore nodes in the world, gathering, skill-ups, trainers, and crafting.
+// (Node models are drawn by js/view.js.)
 import * as THREE from 'three';
 import { NODES, RECIPES, PROFESSIONS, PROF_RANKS, ITEMS, CITY, cp } from './data.js';
-import { heightAt, isWater, roadDist, collide } from './world.js';
-import { G, addItem, bagCount, removeItem, err, dist2d } from './game.js';
-import * as UI from './ui.js';
-import * as FX from './fx.js';
-import { sfx } from './audio.js';
-import { texturize } from './pixtex.js';
+import { heightAt, isWater, roadDist, collide } from './terrain.js';
+import { G, addItem, bagCount, removeItem, err, dist2d, after } from './game.js';
+import { emit } from './events.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 /** Places with a forge/anvil for blacksmithing. */
 export const STATIONS = [{ x: 21.5, z: -7, name: 'Ashford smithy' }, { x: cp(-7.4, 36.5)[0], z: cp(-7.4, 36.5)[1], name: 'Valcrest forge' }];
 
-// ---------------- node models ----------------
-const mats = new Map();
-function mat(color, o = {}) {
-  const k = color + JSON.stringify(o);
-  if (!mats.has(k)) mats.set(k, o.basic ? new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(o.glow || 1) }) : texturize(new THREE.MeshLambertMaterial({ color, flatShading: true }), o.tex || 'leaves'));
-  return mats.get(k);
-}
-function part(g, geo, m, x, y, z, rx = 0, ry = 0, rz = 0, s = [1, 1, 1]) {
-  const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.scale.set(...s); o.castShadow = true; g.add(o); return o;
-}
-const GEO = { stem: new THREE.CylinderGeometry(0.03, 0.04, 1, 4), leaf: new THREE.OctahedronGeometry(0.18, 0), bloom: new THREE.IcosahedronGeometry(0.1, 0), rock: new THREE.DodecahedronGeometry(0.8, 0), nug: new THREE.OctahedronGeometry(0.2, 0), cap: new THREE.SphereGeometry(0.22, 7, 4, 0, Math.PI * 2, 0, Math.PI / 2) };
-function buildNode(def) {
-  const g = new THREE.Group(), c = def.color;
-  if (def.model === 'ore') {
-    part(g, GEO.rock, mat(0x6a665e, { tex: 'rock' }), 0, 0.35, 0, 0.3, 0.5, 0, [1.1, 0.75, 0.95]);
-    part(g, GEO.rock, mat(0x5e5a52, { tex: 'rock' }), 0.6, 0.2, 0.3, 0.6, 1.2, 0.2, [0.6, 0.5, 0.6]);
-    for (let i = 0; i < 7; i++) { const a = i * 2.1; part(g, GEO.nug, mat(c, { tex: 'rock' }), Math.cos(a) * 0.6, 0.35 + (i % 3) * 0.2, Math.sin(a) * 0.55, a, a, 0, [1, 0.8, 1]); }
-    part(g, GEO.nug, mat(c, { basic: true, glow: 1.3 }), 0.2, 0.95, 0.1, 0.5, 0.2, 0, [0.6, 0.6, 0.6]);
-  } else if (def.model === 'mushroom') {
-    for (let i = 0; i < 5; i++) {
-      const a = i * 1.3, r = i ? 0.3 : 0, h = 0.25 + (i % 3) * 0.12, x = Math.cos(a) * r, z = Math.sin(a) * r;
-      part(g, GEO.stem, mat(0xe8dcc8), x, h / 2, z, 0, 0, 0, [1.5, h, 1.5]);
-      part(g, GEO.cap, mat(c, { basic: i === 0, glow: 1.2 }), x, h, z, 0, 0, 0, [1.1 - i * 0.12, 0.9, 1.1 - i * 0.12]);
-    }
-  } else if (def.model === 'lily') {
-    const pad = new THREE.Mesh(new THREE.CircleGeometry(0.45, 9), mat(0x3a7a3a)); pad.rotation.x = -Math.PI / 2; pad.position.y = 0.05; g.add(pad);
-    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; part(g, GEO.leaf, mat(c, { basic: true, glow: 1.4 }), Math.cos(a) * 0.12, 0.18, Math.sin(a) * 0.12, 0.6, a, 0, [0.7, 1.3, 0.5]); }
-    part(g, GEO.bloom, mat(0xfff0a0, { basic: true, glow: 1.5 }), 0, 0.2, 0);
-  } else {
-    // herb-like plants: a tuft of stems with leaves and coloured blossoms
-    const n = def.model === 'bramble' ? 7 : 5;
-    for (let i = 0; i < n; i++) {
-      const a = i / n * Math.PI * 2 + 0.3, lean = 0.25, h = 0.5 + (i % 3) * 0.15;
-      const s = part(g, GEO.stem, mat(def.model === 'ember' ? 0x6a2a1a : 0x4a7a2a), Math.cos(a) * 0.1, h / 2, Math.sin(a) * 0.1, Math.sin(a) * lean, 0, -Math.cos(a) * lean, [1, h, 1]);
-      part(g, GEO.leaf, mat(def.model === 'ember' ? 0x8a3a1a : 0x4a8a2a), Math.cos(a) * 0.22, h * 0.45, Math.sin(a) * 0.22, 0, a, 0.9, [1, 0.4, 0.6]);
-      part(g, GEO.bloom, mat(c, { basic: def.model === 'ember', glow: 1.8 }), Math.cos(a) * (0.1 + h * 0.25), h, Math.sin(a) * (0.1 + h * 0.25), a, a, 0, def.model === 'bramble' ? [0.8, 0.8, 0.8] : [1.2, 0.8, 1.2]);
-      void s;
-    }
-  }
-  return g;
-}
-
 // ---------------- spawning ----------------
-const HITMAT = new THREE.MeshBasicMaterial({ visible: false });
+let nodeId = 1;
 function validSpot(def, x, z) {
   if (Math.hypot(x - CITY.x, z - CITY.z) < CITY.r + 8) return false;
   if (Math.max(Math.abs(x), Math.abs(z)) > 240) return false;
@@ -75,8 +31,8 @@ function placeNode(n) {
     const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
     if (!validSpot(def, x, z)) continue;
     n.pos.set(x, heightAt(x, z), z);
-    n.mesh.position.copy(n.pos); n.mesh.rotation.y = Math.random() * 6.28;
-    n.active = true; n.mesh.visible = true;
+    n.yaw = Math.random() * 6.28;
+    n.active = true;
     return true;
   }
   return false;
@@ -86,12 +42,10 @@ export function spawnNodes() {
   for (const type in NODES) {
     const def = NODES[type];
     for (let i = 0; i < def.n; i++) {
-      const mesh = buildNode(def); if (def.prof === 'herbalism') mesh.scale.setScalar(1.45); G.scene.add(mesh);
-      const n = { kind: 'node', type, def, name: def.name, pos: new THREE.Vector3(), mesh, active: false, respawnAt: 0 };
-      const hb = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 1.6, 8), HITMAT); hb.position.y = 0.8; hb.userData.object = n; mesh.add(hb);
-      G.pickables.push(hb);
+      const n = { id: 'node' + nodeId++, kind: 'node', type, def, name: def.name, pos: new THREE.Vector3(), yaw: 0, active: false, respawnAt: 0 };
       G.nodes.push(n);
-      if (!placeNode(n)) { mesh.visible = false; n.respawnAt = G.t + 30; }
+      if (!placeNode(n)) n.respawnAt = G.t + 30;
+      emit('spawn', n);
     }
   }
 }
@@ -113,9 +67,9 @@ function skillUp(id, req) {
   const c = { orange: 1, yellow: 0.6, green: 0.25 }[difficulty(pr.skill, req)] || 0;
   if (Math.random() < c) {
     pr.skill++;
-    UI.chat(`Your skill in ${PROFESSIONS[id].name} has increased to ${pr.skill}.`, 'skill');
-    sfx('skillup');
-    if (pr.skill === pr.max && pr.max < 100) UI.chat(`You've reached the ${PROF_RANKS[0].name} cap. Visit a trainer in Valcrest to learn more.`, 'sys');
+    emit('chat', `Your skill in ${PROFESSIONS[id].name} has increased to ${pr.skill}.`, 'skill');
+    emit('sound', 'skillup');
+    if (pr.skill === pr.max && pr.max < 100) emit('chat', `You've reached the ${PROF_RANKS[0].name} cap. Visit a trainer in Valcrest to learn more.`, 'sys');
   }
 }
 
@@ -136,9 +90,10 @@ export function startGather(n) {
   const mining = n.def.prof === 'mining';
   p.yaw = Math.atan2(n.pos.x - p.pos.x, n.pos.z - p.pos.z);
   p.cast = { id: '_gather', name: mining ? 'Mining' : 'Herb Gathering', start: G.t, end: G.t + (mining ? 2.6 : 1.8), node: n, pos: p.pos.clone() };
-  UI.castBar(p.cast);
-  sfx(mining ? 'mine' : 'herb');
-  if (mining) { p.attackStart = G.t; for (const d of [0.9, 1.8]) setTimeout(() => { if (p.cast && p.cast.node === n) { p.attackStart = G.t; sfx('mine'); FX.burst(n.pos, 0xffd890, 6, { y: 0.6, size: 0.12, speed: 3, life: 0.35, flash: false, gravity: 9 }); } }, d * 1000); }
+  emit('castbar', p.cast);
+  emit('sound', mining ? 'mine' : 'herb');
+  // each swing of the pick
+  if (mining) { p.attackStart = G.t; for (const d of [0.9, 1.8]) after(d, () => { if (p.cast && p.cast.node === n) { p.attackStart = G.t; emit('sound', 'mine'); emit('fx', 'chips', { pos: n.pos }); } }); }
 }
 export function finishGather(n) {
   if (!n.active) return;
@@ -147,10 +102,9 @@ export function finishGather(n) {
   if (!addItem(def.item, count)) return err('Inventory is full');
   if (mining && Math.random() < 0.35) addItem('rough_stone', 1 + (Math.random() < 0.5 ? 1 : 0));
   skillUp(def.prof, def.skill);
-  n.active = false; n.mesh.visible = false; n.respawnAt = G.t + rand(60, 110);
-  sfx(mining ? 'mine' : 'loot');
-  FX.burst(n.pos, mining ? 0xd8c8a0 : def.color, 10, { y: 0.4, size: 0.16, speed: 3, life: 0.5, flash: false, gravity: 6 });
-  if (!mining) FX.spiral(n.pos, def.color, 14, 1.5);
+  n.active = false; n.respawnAt = G.t + rand(60, 110);
+  emit('sound', mining ? 'mine' : 'loot');
+  emit('fx', 'gathered', { pos: n.pos.clone(), color: def.color, mining });
 }
 
 // ---------------- crafting ----------------
@@ -177,8 +131,8 @@ export function startCraft(rid, count = 1) {
   if (p.moving) return err("Can't do that while moving");
   p.craftLeft = Math.max(1, Math.min(count, craftableCount(rid)));
   p.cast = { id: '_craft', name: r.name, start: G.t, end: G.t + r.time, recipe: rid, pos: p.pos.clone() };
-  UI.castBar(p.cast);
-  sfx(r.prof === 'blacksmithing' ? 'smith' : r.prof === 'alchemy' ? 'brew' : 'sew');
+  emit('castbar', p.cast);
+  emit('sound', r.prof === 'blacksmithing' ? 'smith' : r.prof === 'alchemy' ? 'brew' : 'sew');
 }
 export function finishCraft(rid) {
   const p = G.player, r = RECIPES[rid];
@@ -186,11 +140,11 @@ export function finishCraft(rid) {
   for (const id in r.mats) removeItem(id, r.mats[id]);
   if (!addItem(r.out, r.n)) { for (const id in r.mats) addItem(id, r.mats[id]); p.craftLeft = 0; return err('Inventory is full'); }
   skillUp(r.prof, r.req);
-  FX.burst(p.pos, r.prof === 'alchemy' ? 0x9a6aff : r.prof === 'blacksmithing' ? 0xffb050 : 0xf0e0b0, 12, { y: 1.1, size: 0.15, speed: 3, life: 0.5, flash: false });
-  sfx('craftdone');
-  UI.refreshProfessions();
+  emit('fx', 'crafted', { unit: p, prof: r.prof });
+  emit('sound', 'craftdone');
+  emit('refresh', 'professions');
   p.craftLeft = (p.craftLeft || 1) - 1;
-  if (p.craftLeft > 0 && !craftProblem(rid)) setTimeout(() => { if (!p.cast && !p.dead && p.craftLeft > 0) { const left = p.craftLeft; startCraft(rid, left); } }, 250);
+  if (p.craftLeft > 0 && !craftProblem(rid)) after(0.25, () => { if (!p.cast && !p.dead && p.craftLeft > 0) { const left = p.craftLeft; startCraft(rid, left); } });
   else p.craftLeft = 0;
 }
 
@@ -217,11 +171,11 @@ export function train(id, rank) {
   p.prof = p.prof || {};
   if (!pr) p.prof[id] = { skill: 1, max: R.max };
   else pr.max = R.max;
-  UI.chat(`You have learned ${R.name} ${PROFESSIONS[id].name}.`, 'skill');
-  if (id === 'mining' && !bagCount('mining_pick')) UI.chat('Tip: buy a Mining Pick from a blacksmith before heading out.', 'sys');
-  if (!pr && PROFESSIONS[id].kind === 'gather') UI.chat(`${PROFESSIONS[id].name} nodes now show on your minimap.`, 'sys');
-  sfx('questAccept');
-  UI.refreshAll(); UI.refreshProfessions();
+  emit('chat', `You have learned ${R.name} ${PROFESSIONS[id].name}.`, 'skill');
+  if (id === 'mining' && !bagCount('mining_pick')) emit('chat', 'Tip: buy a Mining Pick from a blacksmith before heading out.', 'sys');
+  if (!pr && PROFESSIONS[id].kind === 'gather') emit('chat', `${PROFESSIONS[id].name} nodes now show on your minimap.`, 'sys');
+  emit('sound', 'questAccept');
+  emit('refresh', 'all'); emit('refresh', 'professions');
 }
 export function knownRecipes(prof) { return Object.keys(RECIPES).filter(k => RECIPES[k].prof === prof).sort((a, b) => RECIPES[a].req - RECIPES[b].req); }
 export { ITEMS };

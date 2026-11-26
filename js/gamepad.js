@@ -7,9 +7,9 @@
 // RB          ability 7                                         LB + D-pad   Character / Bags / Map / Quest log
 // Start       bags                                              Back         quest log · in menus: switch window
 // L3          autorun                                           R3           reset camera behind you
-import { G, useAbility, cycleTarget, setTarget, startAutoAttack, openLoot, startCollect, objectUsable, dist2d, err } from './game.js';
+import { G, useAbility, cycleTarget, setTarget, startAutoAttack, openLoot, startCollect, objectUsable, dist2d, err } from './sim/game.js';
 import * as UI from './ui.js';
-import { CLASSES } from './data.js';
+import { CLASSES } from './sim/data.js';
 
 const B = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 const ABILITY_BUTTONS = [B.RT, B.LT, B.UP, B.RIGHT, B.DOWN, B.LEFT, B.RB];
@@ -150,7 +150,7 @@ function interact() {
   const consider = (kind, o, range) => { const d = dist2d(p.pos, o.pos); if (d <= range && d < bd) { bd = d; best = { kind, o }; } };
   for (const n of G.npcs) consider('npc', n, 6);
   for (const c of G.citizens || []) if (c.role === 'guard') consider('guard', c, 5);
-  for (const m of G.mobs) if (m.dead && m.loot && m.mesh.visible) consider('loot', m, 6);
+  for (const m of G.mobs) if (m.dead && m.loot && !m.hidden) consider('loot', m, 6);
   for (const o of G.objects) if (objectUsable(o)) consider('obj', o, 5);
   for (const n of G.nodes || []) if (objectUsable(n)) consider('obj', n, 5);
   if (best) {

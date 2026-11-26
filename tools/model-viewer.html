@@ -19,7 +19,7 @@
 // Lays out each character model in a row of poses so animation and attachment bugs are easy to spot.
 import * as THREE from 'three';
 import { makeHumanoid, makeModelFor, animateModel } from '../js/models.js';
-import { MOBS } from '../js/data.js';
+import { MOBS } from '../js/sim/data.js';
 
 const q = new URLSearchParams(location.search);
 const view = q.get('view') || 'front';

@@ -1,25 +1,25 @@
 // HTML/CSS user interface: unit frames, action bar, windows, nameplates, floating text, minimap.
 import * as THREE from 'three';
-import { ABILITIES, CLASSES, ITEMS, QUALITY, QUESTS, NPCS, SLOTS, SLOT_NAMES, XP_TABLE, MAX_LEVEL, REGIONS, ZONE_NAME, LANDMARKS, CITY } from './data.js';
+import { ABILITIES, CLASSES, ITEMS, QUALITY, QUESTS, NPCS, SLOTS, SLOT_NAMES, XP_TABLE, MAX_LEVEL, REGIONS, ZONE_NAME, LANDMARKS, CITY } from './sim/data.js';
 import {
-  G, useAbility, costOf, useBagItem, unequip, canEquip, buyItem, sellJunk, takeLoot, acceptQuest, turnInQuest, abandonQuest,
+  G, useAbility, costOf, useBagItem, sellItem, unequip, canEquip, buyItem, sellJunk, takeLoot, acceptQuest, turnInQuest, abandonQuest,
   questStatus, objProgress, questComplete, npcQuests, releaseSpirit, bagCount, destroyItem, mobXP,
-} from './game.js';
+} from './sim/game.js';
 import { world } from './world.js';
 import { sfx } from './audio.js';
 import { svgIcon, shade } from './icons.js';
 import { timeLabel } from './sky.js';
 import { say, stopVoice, isSpeaking, replayLast, voiceOn } from './voice.js';
-import { PROFESSIONS, RECIPES, TRAINERS, PROF_RANKS, directionsLine } from './data.js';
-import { knownRecipes, craftableCount, craftProblem, startCraft, difficulty, DIFF_COLOR, trainOptions, train, profOf, canGather } from './crafting.js';
+import { PROFESSIONS, RECIPES, TRAINERS, PROF_RANKS, directionsLine, moneyText } from './sim/data.js';
+import { knownRecipes, craftableCount, craftProblem, startCraft, difficulty, DIFF_COLOR, trainOptions, train, profOf, canGather } from './sim/crafting.js';
 export function iconSpec(spec, fallbackColor = '#ddd') { const [g, c] = String(spec || 'question').split(':'); return svgIcon(g, c || fallbackColor); }
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 export function moneyStr(c, plain) {
+  if (plain) return moneyText(c);
   const g = Math.floor(c / 10000), s = Math.floor(c / 100) % 100, cc = c % 100;
-  if (plain) return [g && g + 'g', s && s + 's', (cc || (!g && !s)) && cc + 'c'].filter(Boolean).join(' ');
   let out = '';
   if (g) out += `<span class="gold">${g}</span> `;
   if (g || s) out += `<span class="silver">${s}</span> `;
@@ -503,9 +503,9 @@ function renderBags() {
       d.addEventListener('contextmenu', (e) => {
         e.preventDefault(); hideTip();
         if (e.shiftKey) { if (!ITEMS[s.id].questItem || confirmDestroy()) destroyItem(i); }
-        else useBagItem(i);
+        else useOrSell(i);
       });
-      d.addEventListener('dblclick', () => { hideTip(); useBagItem(i); });
+      d.addEventListener('dblclick', () => { hideTip(); useOrSell(i); });
     }
     grid.appendChild(d);
   });
@@ -626,6 +626,8 @@ export function openNpc(n) {
   toggleWindow('npcWin', true);
   renderNpc();
 }
+/** Right-clicking a bag item sells it while a vendor is open, and uses or equips it otherwise. */
+function useOrSell(i) { if (vendorOpen()) sellItem(i); else useBagItem(i); }
 export function vendorOpen() { return $('npcWin').style.display === 'block' && npcView === 'vendor'; }
 function renderNpc() {
   const n = G.npcOpen; if (!n) return;
@@ -821,5 +823,5 @@ export function initUI() {
 
 export function xpForMob(m) { return mobXP(m); }
 export { bagCount };
-import { NODES as _NODES } from './data.js';
+import { NODES as _NODES } from './sim/data.js';
 const NODES_DEFS = () => _NODES;

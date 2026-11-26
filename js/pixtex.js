@@ -123,6 +123,7 @@ float bayer4(vec2 p) {
  * props) or 'local' (moving / instanced boxes: the texture sticks to the object and follows its scale).
  */
 export function texturize(mat, kind, space = 'world') {
+  if (typeof document === 'undefined') return mat; // headless world build (no canvas)
   if (!mat || mat.userData.pix) return mat;
   build();
   mat.userData.pix = kind;

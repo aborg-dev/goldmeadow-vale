@@ -159,24 +159,43 @@ When a window is open, the D-pad moves a highlight and A selects (for bag and ge
 
 ## Layout
 
-- `js/data.js` holds classes, abilities, items, mobs, spawns, NPCs, and quests. Tune balance here.
-- `js/world.js` holds terrain, vegetation, buildings, collision, and the map image.
-- `js/models.js` holds procedural low-poly character models with jointed limbs, and their animation.
-- `js/voice.js` holds spoken dialogue: it plays the pre-recorded clips from `audio/voice/` and falls back to browser speech.
-- `tools/voice-lines.mjs` and `tools/gen-voices.py` collect every spoken line and render them with Kokoro TTS.
-- `js/audio.js` holds the synthesized sound: effects, positional audio, reverb, ambience, and generative music.
-- `js/sky.js` holds the day/night cycle, weather, sky dome, clouds, rain, lightning, and night lights.
-- `js/post.js` holds the height fog and god-ray pass, plus the color grade.
-- `js/pixtex.js` holds the procedural pixel textures and their triplanar shader injection.
-- `js/fx.js` holds the particle systems (spell trails, impacts, smoke, embers, dust, ambient motes).
-- `js/game.js` holds combat, mob AI, abilities, quests, loot, inventory, and save/load.
-- `js/ui.js` holds the HUD, windows, nameplates, floating combat text, and minimap.
+The code is split in two. `js/sim/` is the game itself: the rules, the world's shape, and everything
+that moves and thinks. It never touches the renderer, the page or audio. It reports what happens
+through events (`js/sim/events.js`), and the browser side draws, plays and shows them. The same
+simulation runs in Node with no browser (`npm run sim-check`), which is the groundwork for a
+multiplayer server.
+
+The simulation (`js/sim/`):
+
+- `data.js` holds classes, abilities, items, mobs, spawns, NPCs, and quests. Tune balance here.
+- `game.js` holds units, combat, mob AI, abilities, quests, loot, inventory, projectiles, and save/load.
+- `terrain.js` holds the terrain height, water, roads, regions, and the collision shapes.
+- `bots.js` holds the simulated players: AI, chat, and reactions.
+- `crafting.js` holds the professions: herb and ore nodes, gathering, skill-ups, trainers, and crafting.
+- `city.js` holds Valcrest's population (citizens, guards, kids, bard) and the street graph and routing.
+- `events.js` is how the simulation reports what happens.
+
+The browser client (`js/`):
+
+- `main.js` holds the renderer, input, camera, the main loop, and character creation.
+- `view.js` gives units and objects their models, animates them, draws spell effects, and turns simulation events into sounds and UI.
+- `view-city.js` holds Valcrest's decoration: the statue, pigeons, fountain spray, bells, and fireworks.
+- `world.js` builds the terrain mesh, vegetation, buildings, and the map image, and registers their collision shapes.
+- `models.js` holds procedural low-poly character models with jointed limbs, and their animation.
+- `ui.js` holds the HUD, windows, nameplates, floating combat text, and minimap.
+- `audio.js` holds the synthesized sound: effects, positional audio, reverb, ambience, and generative music.
+- `voice.js` holds spoken dialogue: it plays the pre-recorded clips from `audio/voice/` and falls back to browser speech.
+- `sky.js` holds the day/night cycle, weather, sky dome, clouds, rain, lightning, and night lights.
+- `post.js` holds the height fog and god-ray pass, plus the color grade.
+- `pixtex.js` holds the procedural pixel textures and their triplanar shader injection.
+- `fx.js` holds the particle systems (spell trails, impacts, smoke, embers, dust, ambient motes).
+- `icons.js` holds the inline, gradient-shaded SVG icons, so no emoji font is needed.
+- `gamepad.js` holds controller input and menu navigation.
 - `css/style.css` holds the UI skin (panels, frames, bars, buttons). Fonts come from Google Fonts and fall back to system serif and sans fonts offline.
-- `js/icons.js` holds the inline, gradient-shaded SVG icons, so no emoji font is needed.
-- `js/bots.js` holds the simulated players: AI, chat, and reactions.
-- `js/crafting.js` holds the professions: herb and ore nodes, gathering, skill-ups, trainers, and crafting.
-- `js/city.js` holds Valcrest's population (citizens, guards, kids, bard, pigeons), its street graph and routing, bells, and fireworks.
-- `js/gamepad.js` holds controller input and menu navigation.
+
+Tools and vendored code:
+
+- `tools/sim-check.mjs` (`npm run sim-check`) checks that `js/sim/` imports nothing from the client, then plays ten minutes of the game headless in Node and reports what happened.
+- `tools/voice-lines.mjs` and `tools/gen-voices.py` collect every spoken line and render them with Kokoro TTS.
 - `tools/model-viewer.html` is a dev page that shows every character model in every pose. Open `http://localhost:8000/tools/model-viewer.html?model=mage&view=side` to check animations and weapon grips. It isn't deployed.
 - `vendor/three/` holds the vendored three.js build and post-processing add-ons (`tools/vendor-three.mjs` refreshes it).
-- `js/main.js` holds the renderer, input, camera, the main loop, and character creation.

@@ -13,14 +13,15 @@ import { FogPass, GradeShader } from './post.js';
 import {
   G, createPlayer, spawnWorldUnits, updateGame, setTarget, startAutoAttack, openLoot, startCollect, useAbility, cycleTarget,
   interruptCast, saveGame, loadSave, deleteSave, err, objectUsable, dist2d, updateMarkers,
-} from './game.js';
+} from './sim/game.js';
+import { initView, updateView, V } from './view.js';
 import * as UI from './ui.js';
-import { CLASSES, ZONE_NAME, CITY } from './data.js';
-import { interactCitizen } from './city.js';
+import { CLASSES, ZONE_NAME, CITY } from './sim/data.js';
+import { interactCitizen } from './sim/city.js';
 import { setVoiceOn, voiceOn, setVoiceMuted } from './voice.js';
 import { setMuted, muted, sfx, updateAudio, setMusic, musicOn } from './audio.js';
 import { svgIcon } from './icons.js';
-import { onPlayerChat, interactBot } from './bots.js';
+import { onPlayerChat, interactBot } from './sim/bots.js';
 import { initGamepad, pollGamepad, setUsingPad, isUsingPad } from './gamepad.js';
 
 const $ = (id) => document.getElementById(id);
@@ -37,7 +38,6 @@ renderer.toneMappingExposure = 0.94;
 $('game').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-G.scene = scene;
 scene.background = new THREE.Color(0x000000);
 
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.3, 900);
@@ -54,6 +54,7 @@ scene.add(sun); scene.add(sun.target);
 
 buildWorld(scene);
 initFx(scene);
+initView(scene);
 initSky(scene, renderer, sun, hemi);
 const lowFog = new THREE.Fog(0x9ab0c0, 60, 280);
 
@@ -173,7 +174,7 @@ const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
 function pick(e) {
   ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  const hits = ray.intersectObjects(G.pickables.filter(h => h.parent && isVisible(h.parent)), false);
+  const hits = ray.intersectObjects(V.pickables.filter(h => h.parent && isVisible(h.parent)), false);
   for (const h of hits) {
     const u = h.object.userData.unit; if (u && u !== G.player) return { unit: u };
     const o = h.object.userData.object; if (o) return { object: o };
@@ -392,6 +393,7 @@ function frame(now) {
   jumpQueued = false;
   if (UI.anyWindowOpen() && document.activeElement && document.activeElement.tagName === 'INPUT') { input.fwd = input.strafe = input.turn = 0; }
   updateGame(dt, input);
+  updateView(dt);
   updateCamera(dt, turn !== 0, p.moving, !!(pad.lookX || pad.lookY) || padSteer);
   UI.updateUI(camera, dt);
   // close NPC window when walking away

@@ -430,6 +430,11 @@ export const REGIONS = [
   { name: 'Valcrest', c: [10, -172], r: 66 },
 ];
 export const ZONE_NAME = 'Goldmeadow Vale';
+/** Money as plain text, e.g. "1g 20s 5c" (prices are in copper). */
+export function moneyText(c) {
+  const g = Math.floor(c / 10000), s = Math.floor(c / 100) % 100, cc = c % 100;
+  return [g && g + 'g', s && s + 's', (cc || (!g && !s)) && cc + 'c'].filter(Boolean).join(' ');
+}
 export const GRAVEYARD = [14, -24];
 export const START_POS = [0, 14];
 
