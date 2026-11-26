@@ -430,6 +430,7 @@ function frame(now) {
   Object.assign(press, { attack: false, attackUp: false, heavy: false, dodge: false, skill: null });
   jumpQueued = false;
   if (UI.anyWindowOpen() && document.activeElement && document.activeElement.tagName === 'INPUT') { input.fwd = input.strafe = 0; }
+  if (UI.anyWindowOpen() && locked()) unlockMouse(); // a window the game opened (loot, death, dialogue) needs the cursor
   if (G.hovered && !G.hovered.dead) { if (G.target !== G.hovered) setTarget(G.hovered); G.targetUntil = G.t + 4; }
   updateGame(dt, input);
   updateView(dt);
