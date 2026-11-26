@@ -50,6 +50,7 @@ from `localhost` doesn't carry over to the hosted version. Controllers work too,
 | Tab, F | Next enemy, start auto-attack |
 | 1–7 | Abilities |
 | B C L M K H | Bags, Character, Quest log, Map, Professions, Help |
+| O / Esc | Settings: graphics, volumes, interface, camera controls (Esc opens them when nothing else is open) |
 | G | Toggle graphics quality (bloom, grass, shadow detail) |
 | N | Toggle music (the speaker button mutes all sound) |
 | V | Toggle quest voices |
@@ -183,6 +184,7 @@ The browser client (`js/`):
 - `world.js` builds the terrain mesh, vegetation, buildings, and the map image, and registers their collision shapes.
 - `models.js` holds procedural low-poly character models with jointed limbs, and their animation.
 - `ui.js` holds the HUD, windows, nameplates, floating combat text, and minimap.
+- `settings.js` holds the player's settings (saved per browser) and `settings-ui.js` the Settings window.
 - `audio.js` holds the synthesized sound: effects, positional audio, reverb, ambience, and generative music.
 - `voice.js` holds spoken dialogue: it plays the pre-recorded clips from `audio/voice/` and falls back to browser speech.
 - `sky.js` holds the day/night cycle, weather, sky dome, clouds, rain, lightning, and night lights.

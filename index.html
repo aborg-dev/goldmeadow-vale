@@ -72,6 +72,7 @@
     <div data-toggle="profWin" title="Professions (K)" data-icon="anvil"></div>
     <div data-toggle="mapWin" title="Map (M)" data-icon="map"></div>
     <div data-toggle="helpWin" title="Help (H)" data-icon="question"></div>
+    <div data-toggle="optWin" title="Settings (O)" data-icon="gear"></div>
     <div id="btnSound" title="Toggle sound" data-icon="speaker"></div>
   </div>
 
@@ -87,6 +88,8 @@
   <div id="lootWin" class="win ia"><span class="close" data-close="lootWin">×</span><h2 id="lootTitle">Loot</h2><div id="lootList"></div><div class="btns"><button class="btn" id="lootAll">Take All</button></div></div>
   <div id="profWin" class="win ia"><span class="close" data-close="profWin">×</span><h2>Professions</h2><div class="cols"><div id="profList"></div><div id="profDetail"></div></div></div>
   <div id="mapWin" class="win ia"><span class="close" data-close="mapWin">×</span><h2>Map of Goldmeadow Vale</h2><canvas id="worldMap" width="640" height="640"></canvas><div id="mapHint">Scroll to zoom · drag to move · hover a quest for details · double-click to reset</div></div>
+  <div id="optWin" class="win ia"><span class="close" data-close="optWin">×</span><h2>Settings</h2><div id="optTabs"></div><div id="optBody"></div>
+    <div class="btns"><button class="btn" id="optReset">Reset to defaults</button><span style="flex:1"></span><button class="btn" id="optDone">Done</button></div></div>
   <div id="helpWin" class="win ia"><span class="close" data-close="helpWin">×</span><h2>How to Play</h2>
     <table class="padhelp">
       <tr><td>Left stick</td><td>Move (you face where the camera looks)</td></tr>
@@ -114,6 +117,7 @@
       <tr><td>Enter</td><td>Chat with players nearby (/g General, /wave, /dance, /cheer)</td></tr>
       <tr><td>B / C / L / M / K</td><td>Bags / Character / Quest log / Map / Professions</td></tr>
       <tr><td>Esc</td><td>Close windows · cancel cast · clear target</td></tr>
+      <tr><td>O / Esc</td><td>Settings: graphics, sound, interface, controls (Esc opens them when there is nothing to close)</td></tr>
       <tr><td>G</td><td>Toggle graphics quality (bloom, grass, shadow detail)</td></tr>
       <tr><td>F3</td><td>Show FPS, frame time, draw calls and triangles</td></tr>
       <tr><td>V</td><td>Toggle quest voices (NPCs read their dialogue aloud)</td></tr>

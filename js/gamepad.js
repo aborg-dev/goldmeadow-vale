@@ -15,8 +15,8 @@ const B = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 
 const ABILITY_BUTTONS = [B.RT, B.LT, B.UP, B.RIGHT, B.DOWN, B.LEFT, B.RB];
 export const PAD_LABELS = ['RT', 'LT', '↑', '→', '↓', '←', 'RB'];
 const DEADZONE = 0.2;
-const WIN_ORDER = ['deathWin', 'lootWin', 'npcWin', 'bagWin', 'charWin', 'questWin', 'profWin', 'helpWin', 'mapWin'];
-const FOCUSABLE = '.classCard, .btn, .npcOpt, .reward, .vItem, .lootItem, #bagGrid > .slot, .eqrow, .qlItem, .profHead, .recipe';
+const WIN_ORDER = ['deathWin', 'lootWin', 'npcWin', 'optWin', 'bagWin', 'charWin', 'questWin', 'profWin', 'helpWin', 'mapWin'];
+const FOCUSABLE = '.classCard, .btn, .npcOpt, .reward, .vItem, .lootItem, #bagGrid > .slot, .eqrow, .qlItem, .profHead, .recipe, .optTab, .optBtn, .optStep';
 
 const $ = (id) => document.getElementById(id);
 let hooks = null, prev = [], usingPad = false, winCycle = 0;

@@ -1,10 +1,10 @@
 // Spoken dialogue via the browser's Web Speech API: quest givers read their quest text aloud,
 // each with their own voice (a male/female/child voice where the system has one, plus pitch and pace).
 import { duck } from './audio.js';
+import { settings, setSetting, onSetting } from './settings.js';
 
 const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
-export let voiceOn = true;
-try { voiceOn = localStorage.getItem('goldmeadow_voice') !== 'off'; } catch (e) { /* storage blocked */ }
+export let voiceOn = settings.voices;
 let muted = false, voices = [], warned = false, current = null, lastLine = null;
 
 // Name hints for common system voices, including espeak-ng variants exposed through speech-dispatcher
@@ -25,11 +25,12 @@ function loadVoices() {
 if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
 
 export function voiceAvailable() { return !!synth && voices.length > 0; }
-export function setVoiceOn(on) {
-  voiceOn = on;
-  try { localStorage.setItem('goldmeadow_voice', on ? 'on' : 'off'); } catch (e) { /* ignore */ }
-  if (!on) stopVoice();
-}
+export function setVoiceOn(on) { setSetting('voices', on); }
+const voiceVolume = () => Math.min(1, settings.voice * settings.master);
+onSetting((k) => {
+  if (k === 'voices') { voiceOn = settings.voices; if (!voiceOn) stopVoice(); }
+  if ((k === 'voice' || k === 'master') && clip) clip.volume = voiceVolume();
+});
 export function setVoiceMuted(m) { muted = m; if (m) stopVoice(); }
 
 /** Pick a system voice for a profile; British English voices suit the setting best. */
@@ -73,7 +74,7 @@ export function speak(text, profile = {}, opts = {}) {
   const basePitch = profile.gender === 'child' ? 1.6 : profile.gender === 'female' ? (matched ? 1.05 : 1.35) : (matched ? 0.95 : 0.75);
   u.pitch = Math.max(0, Math.min(2, basePitch * (profile.pitch ?? 1)));
   u.rate = Math.max(0.5, Math.min(1.6, (profile.rate ?? 1) * (opts.rate ?? 1)));
-  u.volume = 1;
+  u.volume = voiceVolume();
   u.onstart = () => duck(true);
   u.onend = u.onerror = () => { if (current === u) { current = null; duck(false); } };
   current = u;
@@ -112,7 +113,7 @@ export async function say(id, text, profile = {}, opts = {}) {
   const entry = id && m[id];
   if (!entry || norm(entry.t) !== norm(text)) { speak(text, profile, opts); return; }
   const a = new Audio(VOICE_DIR + entry.f);
-  a.preload = 'auto';
+  a.preload = 'auto'; a.volume = voiceVolume();
   clip = a;
   a.onplaying = () => duck(true);
   a.onended = a.onerror = () => { if (clip === a) { clip = null; duck(false); } };

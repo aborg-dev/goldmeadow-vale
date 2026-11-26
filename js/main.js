@@ -21,6 +21,7 @@ import { interactCitizen } from './sim/city.js';
 import { setVoiceOn, voiceOn, setVoiceMuted } from './voice.js';
 import { setMuted, muted, sfx, updateAudio, setMusic, musicOn } from './audio.js';
 import { svgIcon } from './icons.js';
+import { settings, setSetting, onSetting, applyPreset } from './settings.js';
 import { onPlayerChat, interactBot } from './sim/bots.js';
 import { initGamepad, pollGamepad, setUsingPad, isUsingPad } from './gamepad.js';
 
@@ -74,17 +75,24 @@ composer.addPass(grade);
 composer.addPass(new OutputPass());
 const fxaa = new ShaderPass(FXAAShader);
 composer.addPass(fxaa);
-let hiQuality = true;
-try { hiQuality = localStorage.getItem('goldmeadow_gfx') !== 'low'; } catch (e) { /* storage blocked */ }
+let hiQuality = settings.quality === 'high';
+/** Apply the graphics settings (quality, resolution, shadows, grass, field of view). */
 function applyQuality() {
+  hiQuality = settings.quality === 'high';
   bloom.enabled = grade.enabled = fogPass.enabled = fxaa.enabled = hiQuality;
   scene.fog = hiQuality ? null : lowFog;
-  setGrassEnabled(hiQuality);
-  renderer.setPixelRatio(Math.min(devicePixelRatio, hiQuality ? 1.5 : 1));
-  sun.shadow.mapSize.set(hiQuality ? 4096 : 1024, hiQuality ? 4096 : 1024);
-  if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+  setGrassEnabled(settings.grass);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, hiQuality ? 1.5 : 1) * settings.resolution);
+  sun.castShadow = settings.shadows !== 'off';
+  const sm = settings.shadows === 'high' ? 4096 : 1024;
+  if (sun.shadow.mapSize.x !== sm) { sun.shadow.mapSize.set(sm, sm); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+  camera.fov = settings.fov;
   onResize();
 }
+onSetting((k) => {
+  if (['quality', 'resolution', 'shadows', 'grass', 'fov'].includes(k)) applyQuality();
+  if (k === 'fps') { fpsEl.style.display = settings.fps ? 'block' : 'none'; fpsFrames = 0; fpsTime = 0; fpsWorst = 0; }
+});
 let skyEnv = null;
 function render(t) {
   if (hiQuality) { fogPass.update(skyEnv, t); grade.uniforms.uTime.value = t % 10; grade.uniforms.uNight.value = skyEnv.night; composer.render(); }
@@ -127,13 +135,15 @@ addEventListener('keydown', (e) => {
   if (k === 'escape') escapeAction();
   if (k === 'v') { setVoiceOn(!voiceOn); UI.chat(`Quest voices: ${voiceOn ? 'On' : 'Off'}`, 'sys'); }
   if (k === 'n') { setMusic(!musicOn); UI.chat(`Music: ${musicOn ? 'On' : 'Off'}`, 'sys'); }
-  if (k === 'g') { hiQuality = !hiQuality; try { localStorage.setItem('goldmeadow_gfx', hiQuality ? 'high' : 'low'); } catch (e) { /* ignore */ } applyQuality(); UI.chat(`Graphics quality: ${hiQuality ? 'High' : 'Low'}`, 'sys'); }
+  if (k === 'g') { applyPreset(hiQuality ? 'low' : 'high'); UI.chat(`Graphics quality: ${hiQuality ? 'High' : 'Low'}`, 'sys'); }
+  if (k === 'o') UI.toggleWindow('optWin');
 });
 addEventListener('keydown', () => setUsingPad(false), true);
 function escapeAction() {
   if (UI.closeAll()) return;
   if (G.player.cast) { interruptCast('Cancelled'); return; }
-  setTarget(null);
+  if (G.target) { setTarget(null); return; }
+  UI.toggleWindow('optWin', true); // nothing left to close or cancel: open the settings
 }
 addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => { keys.clear(); mouse.left = mouse.right = false; });
@@ -154,8 +164,9 @@ addEventListener('mousemove', (e) => {
   if (mouse.left || mouse.right) {
     mouse.moved += Math.abs(dx) + Math.abs(dy);
     if (mouse.moved > 4) {
-      cam.yaw -= dx * 0.006;
-      cam.pitch = Math.max(-0.35, Math.min(1.35, cam.pitch + dy * 0.005));
+      const sp = settings.mouseSpeed, inv = settings.invertY ? -1 : 1;
+      cam.yaw -= dx * 0.006 * sp;
+      cam.pitch = Math.max(-0.35, Math.min(1.35, cam.pitch + dy * 0.005 * sp * inv));
       canvas.style.cursor = 'none';
     }
   } else hoverPick(e);
@@ -332,18 +343,16 @@ initGamepad({
 let last = performance.now(), saveTimer = 0, previewT = 0;
 // ---------------- FPS counter (F3) ----------------
 const fpsEl = $('fps');
-let fpsOn = false, fpsFrames = 0, fpsTime = 0, fpsWorst = 0;
-try { fpsOn = localStorage.getItem('goldmeadow_fps') === 'on'; } catch (e) { /* ignore */ }
-fpsEl.style.display = fpsOn ? 'block' : 'none';
+let fpsFrames = 0, fpsTime = 0, fpsWorst = 0;
+fpsEl.style.display = settings.fps ? 'block' : 'none';
 renderer.info.autoReset = false; // the post-processing chain renders several times per frame; count them all
 addEventListener('keydown', (e) => {
   if (e.key !== 'F3' || typing()) return;
   e.preventDefault();
-  fpsOn = !fpsOn; fpsEl.style.display = fpsOn ? 'block' : 'none';
-  try { localStorage.setItem('goldmeadow_fps', fpsOn ? 'on' : 'off'); } catch (err) { /* ignore */ }
+  setSetting('fps', !settings.fps);
 });
 function updateFps(rawDt) {
-  if (!fpsOn) return;
+  if (!settings.fps) return;
   fpsFrames++; fpsTime += rawDt; fpsWorst = Math.max(fpsWorst, rawDt);
   if (fpsTime < 0.5) return;
   const fps = fpsFrames / fpsTime, ms = fpsTime / fpsFrames * 1000, r = renderer.info.render;
@@ -356,7 +365,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   let dt = (now - last) / 1000; last = now;
   updateFps(dt);
-  if (!fpsOn) renderer.info.reset();
+  if (!settings.fps) renderer.info.reset();
   if (dt > 0.1) dt = 0.1;
   const pad = pollGamepad();
   skyEnv = updateSky(dt, camera, started ? G.player.pos : new THREE.Vector3(0, 0, 0), now / 1000);
@@ -381,8 +390,9 @@ function frame(now) {
   else { if (left) turn += 1; if (right) turn -= 1; }
   // gamepad: camera-relative movement, the character faces where the camera looks
   if (pad.lookX || pad.lookY) {
-    cam.yaw -= pad.lookX * dt * 2.8;
-    cam.pitch = Math.max(-0.35, Math.min(1.35, cam.pitch + pad.lookY * dt * 1.7));
+    const sp = settings.padSpeed, inv = settings.invertY ? -1 : 1;
+    cam.yaw -= pad.lookX * dt * 2.8 * sp;
+    cam.pitch = Math.max(-0.35, Math.min(1.35, cam.pitch + pad.lookY * dt * 1.7 * sp * inv));
   }
   if (pad.moving) { fwd = pad.fwd; strafe = pad.strafe; }
   if (pad.jump) jumpQueued = true;

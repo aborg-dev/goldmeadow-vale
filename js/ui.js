@@ -6,6 +6,8 @@ import {
   questStatus, objProgress, questComplete, npcQuests, releaseSpirit, bagCount, destroyItem, mobXP,
 } from './sim/game.js';
 import { world } from './world.js';
+import { settings } from './settings.js';
+import { renderSettings } from './settings-ui.js';
 import { sfx } from './audio.js';
 import { svgIcon, shade } from './icons.js';
 import { timeLabel } from './sky.js';
@@ -278,6 +280,7 @@ export function createNameplate(u) {
 }
 export function removeNameplate(u) { const pl = plates.get(u); if (pl) { pl.el.remove(); plates.delete(u); } }
 export function bubble(u, text) {
+  if (!settings.bubbles) return;
   if (u.kind === 'player' && !plates.has(u)) createNameplate(u);
   const pl = plates.get(u); if (!pl || !pl.bubble) return;
   pl.bubble.textContent = text; pl.bubbleUntil = performance.now() + 4500;
@@ -295,7 +298,8 @@ function updatePlates(camera) {
     const maxD = u.kind === 'npc' ? 35 : u.kind === 'citizen' ? (u.role === 'guard' ? 16 : 10) : 45;
     const talking = pl.bubble && performance.now() < pl.bubbleUntil;
     if (pl.bubble) pl.bubble.style.display = talking ? 'block' : 'none';
-    const show = u.mesh && u.mesh.visible && (d < maxD || talking || G.target === u) && !((u.kind === 'mob' || u.kind === 'bot') && u.dead && G.target !== u) && (u.kind !== 'player' || talking);
+    const near = settings.nameplates ? d < maxD : G.npcOpen === u;
+    const show = u.mesh && u.mesh.visible && (near || talking || G.target === u) && !((u.kind === 'mob' || u.kind === 'bot') && u.dead && G.target !== u) && (u.kind !== 'player' || talking);
     let sp = show ? project(u.pos, u.model.height + 0.55 + (u.kind === 'npc' && u.marker && u.marker.visible ? 1.3 : 0), camera) : null;
     if (!sp) { if (pl.el.style.display !== 'none') pl.el.style.display = 'none'; continue; }
     pl.el.style.display = 'block';
@@ -320,6 +324,7 @@ function updatePlates(camera) {
 
 const floaters = [];
 export function floatText(u, text, cls) {
+  if (!settings.floatText) return;
   const el = document.createElement('div');
   el.className = 'floater ' + cls;
   el.textContent = text;
@@ -566,14 +571,14 @@ export function drawWorldMap() {
 }
 
 // ---------------- windows ----------------
-const WINDOWS = ['bagWin', 'charWin', 'questWin', 'npcWin', 'lootWin', 'mapWin', 'helpWin', 'profWin'];
+const WINDOWS = ['bagWin', 'charWin', 'questWin', 'npcWin', 'lootWin', 'mapWin', 'helpWin', 'profWin', 'optWin'];
 export function toggleWindow(id, force) {
   const el = $(id);
   const was = el.style.display === 'block';
   const show = force ?? !was;
   el.style.display = show ? 'block' : 'none';
   if (show !== was) sfx(show ? 'open' : 'close');
-  if (show) { if (id === 'bagWin') renderBags(); if (id === 'charWin') renderChar(); if (id === 'questWin') renderQuestLog(); if (id === 'mapWin') drawWorldMap(); if (id === 'profWin') renderProfessions(); }
+  if (show) { if (id === 'bagWin') renderBags(); if (id === 'charWin') renderChar(); if (id === 'questWin') renderQuestLog(); if (id === 'mapWin') drawWorldMap(); if (id === 'profWin') renderProfessions(); if (id === 'optWin') renderSettings(); }
   if (!show && id === 'npcWin') { G.npcOpen = null; stopVoice(); spokenKey = null; }
   hideTip();
 }

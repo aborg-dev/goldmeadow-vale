@@ -1,27 +1,34 @@
 // Synthesized audio (no sound files): layered sound effects through a shared reverb, positional
 // panning/attenuation for things happening around you, an ambient soundscape (wind, birds, water,
 // campfires) and soft generative music that picks up a drum pulse in combat.
+import { settings, setSetting, onSetting } from './settings.js';
 let ctx = null, master = null, sfxBus = null, ambBus = null, musBus = null, verbIn = null;
 export let muted = false;
-export let musicOn = true;
-try { musicOn = localStorage.getItem('goldmeadow_music') !== 'off'; } catch (e) { /* storage blocked */ }
+export let musicOn = settings.music > 0;
 
-export function setMuted(m) {
-  muted = m;
-  if (master) master.gain.setTargetAtTime(m ? 0 : 0.55, ctx.currentTime, 0.05);
+// bus levels: the settings scale the game's normal mix (1 = as designed)
+const masterLevel = () => (muted ? 0 : 0.55 * settings.master);
+const musicLevel = () => 0.5 * settings.music * (ducked ? 0.3 : 1);
+const ambLevel = () => 0.55 * settings.ambience * (ducked ? 0.55 : 1);
+function applyLevels(fade = 0.1) {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  if (master) master.gain.setTargetAtTime(masterLevel(), t, fade);
+  if (sfxBus) sfxBus.gain.setTargetAtTime(settings.effects, t, fade);
+  if (ambBus) ambBus.gain.setTargetAtTime(ambLevel(), t, fade);
+  if (musBus) musBus.gain.setTargetAtTime(musicLevel(), t, fade);
 }
+onSetting((k) => { if (k === 'music') musicOn = settings.music > 0; if (['master', 'effects', 'ambience', 'music'].includes(k)) applyLevels(); });
+
+export function setMuted(m) { muted = m; applyLevels(0.05); }
 let ducked = false;
 /** Lower music and ambience while someone is talking. */
-export function duck(on) {
-  ducked = on;
-  if (!ctx) return;
-  if (musBus) musBus.gain.setTargetAtTime((musicOn ? 0.5 : 0) * (on ? 0.3 : 1), ctx.currentTime, 0.25);
-  if (ambBus) ambBus.gain.setTargetAtTime(0.55 * (on ? 0.55 : 1), ctx.currentTime, 0.25);
-}
+export function duck(on) { ducked = on; applyLevels(0.25); }
+let lastMusic = 1;
+/** The N key: music off, or back to the volume it had. */
 export function setMusic(on) {
-  musicOn = on;
-  try { localStorage.setItem('goldmeadow_music', on ? 'on' : 'off'); } catch (e) { /* ignore */ }
-  if (musBus) musBus.gain.setTargetAtTime((on ? 0.5 : 0) * (ducked ? 0.3 : 1), ctx.currentTime, 0.6);
+  if (!on && settings.music > 0) lastMusic = settings.music;
+  setSetting('music', on ? lastMusic || 1 : 0);
 }
 
 function makeIR(c, secs = 2.4, decay = 3) {
@@ -38,13 +45,13 @@ function ac() {
     try {
       ctx = new (window.AudioContext || window.webkitAudioContext)();
       const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.2;
-      master = ctx.createGain(); master.gain.value = muted ? 0 : 0.55;
+      master = ctx.createGain(); master.gain.value = masterLevel();
       master.connect(comp); comp.connect(ctx.destination);
       const verb = ctx.createConvolver(); verb.buffer = makeIR(ctx);
       const verbOut = ctx.createGain(); verbOut.gain.value = 0.5; verb.connect(verbOut); verbOut.connect(master);
       verbIn = ctx.createGain(); verbIn.gain.value = 1; verbIn.connect(verb);
       const bus = (vol, wet) => { const g = ctx.createGain(); g.gain.value = vol; g.connect(master); if (wet) { const s = ctx.createGain(); s.gain.value = wet; g.connect(s); s.connect(verbIn); } return g; };
-      sfxBus = bus(1, 0.16); ambBus = bus(0.55, 0.25); musBus = bus(musicOn ? 0.5 : 0, 0.7);
+      sfxBus = bus(settings.effects, 0.16); ambBus = bus(ambLevel(), 0.25); musBus = bus(musicLevel(), 0.7);
       const n = ctx.sampleRate * 2;
       noiseBuf = ctx.createBuffer(1, n, ctx.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
       brownBuf = ctx.createBuffer(1, n, ctx.sampleRate); const e = brownBuf.getChannelData(0); let last = 0;
