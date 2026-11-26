@@ -1,0 +1,14 @@
+{
+  "name": "goldmeadow-vale",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "python3 serve.py 8000"
+  },
+  "keywords": [],
+  "type": "module",
+  "dependencies": {
+    "three": "^0.170.0"
+  }
+}

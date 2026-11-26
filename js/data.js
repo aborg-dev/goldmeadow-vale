@@ -1,0 +1,394 @@
+// Static game data: classes, abilities, items, mobs, NPCs, quests, spawns.
+
+export const MAX_LEVEL = 10;
+
+// ---------- Valcrest, the capital (north of Ashford) ----------
+export const CITY = { x: 10, z: -172, r: 60, ground: 8, name: 'Valcrest' };
+/** city-local (east, south) offsets -> world [x, z] */
+export const cp = (x, z) => [CITY.x + x, CITY.z + z];
+/** Notable places: used by guards for directions, the city tour quest, and the map. */
+export const LANDMARKS = {
+  plaza: { name: 'Crown Plaza', desc: 'the fountain square at the heart of the city', pos: cp(0, 0), r: 14 },
+  cathedral: { name: 'Cathedral of the Dawn', desc: 'the great cathedral in the eastern district', pos: cp(26, 0), r: 9 },
+  spire: { name: 'Spire of Stars', desc: 'the mage tower in the western district', pos: cp(-30, 0), r: 9 },
+  keep: { name: 'Regent\'s Keep', desc: 'the keep atop the northern hill', pos: cp(0, -27), r: 8 },
+  tavern: { name: 'The Copper Kettle', desc: 'the tavern southeast of the plaza', pos: cp(12, 24), r: 8 },
+  yard: { name: 'Training Yard', desc: 'the barracks yard southwest of the plaza', pos: cp(-17, 24), r: 9 },
+  undercroft: { name: 'The Undercroft', desc: 'the sunken cellars of the Old Quarter, northwest', pos: cp(-26, -28), r: 9 },
+  park: { name: 'Queen\'s Garden', desc: 'the gardens in the northeast', pos: cp(26, -26), r: 11 },
+  gate: { name: 'South Gate', desc: 'the main gate, where the road to Ashford begins', pos: cp(0, 52), r: 8 },
+};
+// XP needed to go from level i to i+1 (index = current level)
+export const XP_TABLE = [0, 250, 550, 900, 1300, 1750, 2250, 2800, 3400, 4000, 0];
+
+export const CLASSES = {
+  warrior: {
+    name: 'Warrior', resource: 'rage', color: '#c79c6e',
+    desc: 'A stalwart fighter in heavy mail. Builds Rage by dealing and taking blows, then unleashes it with powerful strikes. Durable and straightforward.',
+    base: { str: 22, sta: 22, int: 6 }, per: { str: 2.5, sta: 2.3, int: 0.3 },
+    abilities: ['strike', 'charge', 'rend', 'thunder_clap', 'battle_shout', 'second_wind', 'execute'],
+    start: { weapon: 'worn_sword', chest: 'recruit_tunic', legs: 'recruit_pants' },
+    model: { skin: 0xe0b08a, shirt: 0x7a8c99, pants: 0x4b4033, hair: 0x5a3a1e, weapon: 'sword' },
+  },
+  mage: {
+    name: 'Mage', resource: 'mana', color: '#69ccf0',
+    desc: 'A scholar of fire and frost. Hurls spells from range, controls enemies with frost, but is fragile up close. Manage your mana and keep your distance.',
+    base: { str: 10, sta: 15, int: 24 }, per: { str: 0.5, sta: 1.6, int: 2.6 },
+    abilities: ['firebolt', 'frost_shard', 'arcane_ward', 'flame_burst', 'mana_surge', 'frost_nova', 'pyroblast'],
+    start: { weapon: 'worn_staff', chest: 'apprentice_robe', legs: 'apprentice_pants' },
+    model: { skin: 0xf0c8a0, shirt: 0x4a3f8a, pants: 0x3a326e, hair: 0xd8c89a, weapon: 'staff' },
+  },
+};
+
+// Ability definitions. Implementation lives in game.js (keyed by id).
+export const ABILITIES = {
+  // ---- Warrior ----
+  strike: { name: 'Strike', icon: 'slash', color: '#a33', level: 1, cost: 15, range: 'melee', cd: 0, cast: 0,
+    desc: l => `A heavy blow dealing weapon damage plus ${12 + l * 3}.` },
+  charge: { name: 'Charge', icon: 'arrow', color: '#a63', level: 2, cost: 0, gain: 15, range: 25, minRange: 8, cd: 15, cast: 0, offGcd: false, noCombat: true,
+    desc: () => 'Charge an enemy, stunning it for 1.5 sec and generating 15 Rage. Cannot be used in combat.' },
+  rend: { name: 'Rend', icon: 'blood', color: '#811', level: 4, cost: 10, range: 'melee', cd: 0, cast: 0,
+    desc: l => `Wounds the target, causing ${30 + l * 6} bleed damage over 12 sec.` },
+  thunder_clap: { name: 'Thunder Clap', icon: 'bolt', color: '#668', level: 6, cost: 20, range: 0, radius: 8, cd: 6, cast: 0,
+    desc: l => `Blasts nearby enemies for ${14 + l * 3} damage and slows their movement by 40% for 10 sec.` },
+  battle_shout: { name: 'Battle Shout', icon: 'horn', color: '#c83', level: 3, cost: 10, range: 0, cd: 0, cast: 0, selfCast: true,
+    desc: l => `Increases attack power by ${20 + l * 4} for 2 min.` },
+  second_wind: { name: 'Second Wind', icon: 'heart', color: '#3a3', level: 5, cost: 0, range: 0, cd: 60, cast: 0, selfCast: true,
+    desc: () => 'Instantly regain 35% of your maximum health over 6 sec.' },
+  execute: { name: 'Execute', icon: 'skull', color: '#622', level: 8, cost: 15, range: 'melee', cd: 0, cast: 0,
+    desc: l => `Attempt to finish off a wounded foe (below 20% health), dealing ${60 + l * 10} damage plus 3 per extra Rage (up to 30).` },
+
+  // ---- Mage ----
+  firebolt: { name: 'Firebolt', icon: 'flame', color: '#d52', level: 1, cost: 'fb', range: 30, cd: 0, cast: 2.0, school: 'fire', proj: 0xff6a1a,
+    desc: l => `Hurls a bolt of fire for ${18 + l * 6} Fire damage plus spell power.` },
+  frost_shard: { name: 'Frost Shard', icon: 'snow', color: '#38c', level: 2, cost: 'fs', range: 30, cd: 0, cast: 1.7, school: 'frost', proj: 0x88ccff,
+    desc: l => `Launches a shard of ice for ${14 + l * 5} Frost damage and slows the target by 40% for 8 sec.` },
+  arcane_ward: { name: 'Arcane Ward', icon: 'shield', color: '#a5d', level: 3, cost: 40, range: 0, cd: 30, cast: 0, selfCast: true,
+    desc: l => `Surrounds you with a ward absorbing ${30 + l * 12} damage. Lasts 30 sec.` },
+  flame_burst: { name: 'Flame Burst', icon: 'burst', color: '#e72', level: 4, cost: 35, range: 20, cd: 8, cast: 0, school: 'fire',
+    desc: l => `Instantly blasts the target for ${16 + l * 5} Fire damage.` },
+  mana_surge: { name: 'Mana Surge', icon: 'sparkle', color: '#36d', level: 5, cost: 0, range: 0, cd: 90, cast: 0, selfCast: true,
+    desc: () => 'Restores 45% of your maximum mana over 6 sec.' },
+  frost_nova: { name: 'Frost Nova', icon: 'nova', color: '#7cf', level: 6, cost: 45, range: 0, radius: 10, cd: 20, cast: 0, school: 'frost',
+    desc: l => `Freezes nearby enemies in place for 6 sec and deals ${10 + l * 2} Frost damage.` },
+  pyroblast: { name: 'Pyroblast', icon: 'meteor', color: '#f40', level: 8, cost: 90, range: 35, cd: 0, cast: 4.0, school: 'fire', proj: 0xffaa22,
+    desc: l => `Hurls an immense fiery boulder for ${60 + l * 12} Fire damage plus ${20 + l * 3} over 9 sec.` },
+};
+
+// Item qualities
+export const QUALITY = { junk: '#9d9d9d', common: '#ffffff', uncommon: '#1eff00', rare: '#0070dd', quest: '#ffd100' };
+
+export const SLOTS = ['head', 'chest', 'hands', 'legs', 'feet', 'weapon'];
+export const SLOT_NAMES = { head: 'Head', chest: 'Chest', hands: 'Hands', legs: 'Legs', feet: 'Feet', weapon: 'Weapon' };
+
+export const ITEMS = {
+  // junk
+  wolf_fang: { name: 'Chipped Fang', q: 'junk', sell: 8, stack: 20, icon: 'fang:#e8e0c8' },
+  boar_tusk: { name: 'Cracked Tusk', q: 'junk', sell: 12, stack: 20, icon: 'bone:#e8dcc0' },
+  torn_cloth: { name: 'Torn Red Cloth', q: 'junk', sell: 14, stack: 20, icon: 'cloth:#a22' },
+  crab_shell: { name: 'Brittle Shell', q: 'junk', sell: 18, stack: 20, icon: 'shell:#4a9a9a' },
+  rusty_gear: { name: 'Rusty Cog', q: 'junk', sell: 26, stack: 20, icon: 'gear:#a0603a' },
+  dull_coin: { name: 'Bent Copper Ring', q: 'junk', sell: 35, stack: 20, icon: 'ring:#b87333' },
+
+  // quest items
+  wolf_pelt: { name: 'Greymane Pelt', q: 'quest', stack: 20, icon: 'pelt:#8a8a90', questItem: true },
+  grain_sack: { name: 'Sack of Grain', q: 'quest', stack: 20, icon: 'sack:#c8b080', questItem: true },
+  lake_pearl: { name: 'Lake Pearl', q: 'quest', stack: 20, icon: 'pearl:#eef', questItem: true },
+  lost_pick: { name: "Dunstan's Pick", q: 'quest', stack: 20, icon: 'pick:#999', questItem: true },
+  sealed_letter: { name: 'Sealed Letter', q: 'quest', stack: 1, icon: 'letter:#e8dcb0', questItem: true },
+
+  // consumables
+  bread: { name: 'Loaf of Rye Bread', q: 'common', stack: 20, icon: 'bread:#c8913a', buy: 25, sell: 6, use: { food: 150, dur: 18 }, desc: 'Restores 150 health over 18 sec. Must remain seated while eating.' },
+  roast: { name: 'Honey-Glazed Roast', q: 'common', stack: 20, icon: 'meat:#a0522d', buy: 90, sell: 22, use: { food: 380, dur: 18 }, minLevel: 5, desc: 'Restores 380 health over 18 sec. Must remain seated while eating.' },
+  water: { name: 'Spring Water', q: 'common', stack: 20, icon: 'drop:#4aa8ff', buy: 25, sell: 6, use: { drink: 180, dur: 18 }, desc: 'Restores 180 mana over 18 sec. Must remain seated while drinking.' },
+  cider: { name: 'Sweet Meadow Cider', q: 'common', stack: 20, icon: 'flask:#e0b040', buy: 90, sell: 22, use: { drink: 420, dur: 18 }, minLevel: 5, desc: 'Restores 420 mana over 18 sec. Must remain seated while drinking.' },
+  potion: { name: 'Minor Healing Draught', q: 'common', stack: 10, icon: 'flask:#e03030', buy: 120, sell: 30, use: { heal: 120, potion: true }, desc: 'Instantly restores 120 health. (1 min cooldown)' },
+
+  // starting gear
+  worn_sword: { name: 'Worn Shortsword', q: 'common', slot: 'weapon', cls: 'warrior', wpn: [4, 8, 2.5], sell: 5, icon: 'sword:#aab' },
+  recruit_tunic: { name: "Recruit's Tunic", q: 'common', slot: 'chest', armor: 14, stats: { sta: 1 }, sell: 4, icon: 'chest:#7a8c99' },
+  recruit_pants: { name: "Recruit's Trousers", q: 'common', slot: 'legs', armor: 10, sell: 4, icon: 'pants:#6b5a43' },
+  worn_staff: { name: 'Worn Walking Staff', q: 'common', slot: 'weapon', cls: 'mage', wpn: [3, 6, 2.9], stats: { int: 1 }, sell: 5, icon: 'staff:#7ab' },
+  apprentice_robe: { name: "Apprentice's Robe", q: 'common', slot: 'chest', cls: 'mage', armor: 5, stats: { int: 2 }, sell: 4, icon: 'robe:#4a3f8a' },
+  apprentice_pants: { name: "Apprentice's Leggings", q: 'common', slot: 'legs', armor: 4, stats: { int: 1 }, sell: 4, icon: 'pants:#3a326e' },
+
+  // vendor gear
+  iron_sword: { name: 'Militia Longsword', q: 'common', slot: 'weapon', cls: 'warrior', wpn: [8, 14, 2.6], buy: 450, sell: 90, icon: 'sword:#cdd' },
+  oak_staff: { name: 'Polished Oak Staff', q: 'common', slot: 'weapon', cls: 'mage', wpn: [6, 11, 3.0], stats: { int: 3 }, buy: 450, sell: 90, icon: 'staff:#9cf' },
+  padded_cap: { name: 'Padded Cap', q: 'common', slot: 'head', armor: 12, stats: { sta: 1 }, buy: 300, sell: 60, icon: 'hat:#8a7a5a' },
+  leather_boots: { name: 'Plain Leather Boots', q: 'common', slot: 'feet', armor: 10, buy: 220, sell: 45, icon: 'boots:#7a5a3a' },
+
+  // quest rewards
+  tanner_gauntlets: { name: "Tanner's Gauntlets", q: 'uncommon', slot: 'hands', cls: 'warrior', armor: 20, stats: { str: 2, sta: 1 }, sell: 70, icon: 'gloves:#8a7a6a' },
+  tanner_gloves: { name: 'Soft Hide Gloves', q: 'uncommon', slot: 'hands', cls: 'mage', armor: 7, stats: { int: 3 }, sell: 70, icon: 'gloves:#a08060' },
+  farmhand_boots: { name: 'Sturdy Farmhand Boots', q: 'uncommon', slot: 'feet', cls: 'warrior', armor: 26, stats: { sta: 3 }, sell: 90, icon: 'boots:#6a4a2a' },
+  soft_slippers: { name: 'Woolen Slippers', q: 'uncommon', slot: 'feet', cls: 'mage', armor: 8, stats: { int: 2, sta: 2 }, sell: 90, icon: 'boots:#8a7aa0' },
+  ringmail_vest: { name: 'Ashford Ringmail', q: 'uncommon', slot: 'chest', cls: 'warrior', armor: 55, stats: { str: 3, sta: 4 }, sell: 140, icon: 'chest:#9aa0a8' },
+  ashford_robe: { name: 'Robe of the Ashford Scribe', q: 'uncommon', slot: 'chest', cls: 'mage', armor: 16, stats: { int: 5, sta: 2 }, sell: 140, icon: 'robe:#2a5a8a' },
+  tidewalker_legs: { name: 'Tidewalker Leggings', q: 'uncommon', slot: 'legs', cls: 'warrior', armor: 44, stats: { str: 3, sta: 3 }, sell: 160, icon: 'pants:#4a6a7a' },
+  pearlweave_legs: { name: 'Pearlweave Trousers', q: 'uncommon', slot: 'legs', cls: 'mage', armor: 13, stats: { int: 5, sta: 2 }, sell: 160, icon: 'pants:#8aaac0' },
+  miners_helm: { name: "Foreman's Hardhat", q: 'uncommon', slot: 'head', cls: 'warrior', armor: 38, stats: { str: 2, sta: 5 }, sell: 190, icon: 'helm:#d4a017' },
+  lantern_hood: { name: 'Lanternlight Hood', q: 'uncommon', slot: 'head', cls: 'mage', armor: 12, stats: { int: 6, sta: 2 }, sell: 190, icon: 'hood:#6a3a8a' },
+  grizzik_cleaver: { name: "Grizzik's Rusted Cleaver", q: 'rare', slot: 'weapon', cls: 'warrior', wpn: [17, 28, 2.9], stats: { str: 5, sta: 3 }, sell: 420, icon: 'axe:#bbb' },
+  ember_rod: { name: 'Quarry-Fire Rod', q: 'rare', slot: 'weapon', cls: 'mage', wpn: [9, 16, 3.0], stats: { int: 8, sta: 3 }, sell: 420, icon: 'staff:#f73' },
+  vanguard_plate: { name: 'Breastplate of the Vale Guard', q: 'rare', slot: 'chest', cls: 'warrior', armor: 95, stats: { str: 6, sta: 7 }, sell: 600, icon: 'chest:#c0c8d8' },
+  ember_robe: { name: 'Robe of Smoldering Embers', q: 'rare', slot: 'chest', cls: 'mage', armor: 26, stats: { int: 9, sta: 5 }, sell: 600, icon: 'robe:#b0301a' },
+
+  // world drops (uncommon)
+  brigand_hood: { name: 'Brigand Hood', q: 'uncommon', slot: 'head', armor: 22, stats: { str: 2, sta: 2 }, sell: 110, icon: 'hood:#8a1a1a' },
+  meadow_sandals: { name: 'Meadow Sandals', q: 'uncommon', slot: 'feet', armor: 8, stats: { int: 3, sta: 1 }, sell: 95, icon: 'boots:#9a8a50' },
+  gnarled_staff: { name: 'Gnarled Greywood Staff', q: 'uncommon', slot: 'weapon', cls: 'mage', wpn: [8, 14, 3.0], stats: { int: 5, sta: 1 }, sell: 210, icon: 'staff:#8f8' },
+  militia_axe: { name: 'Notched Militia Axe', q: 'uncommon', slot: 'weapon', cls: 'warrior', wpn: [11, 19, 2.7], stats: { str: 3, sta: 2 }, sell: 210, icon: 'axe:#aaa' },
+  wolfhide_grips: { name: 'Wolfhide Grips', q: 'uncommon', slot: 'hands', armor: 14, stats: { str: 2, sta: 2 }, sell: 85, icon: 'gloves:#777' },
+  scholar_gloves: { name: "Scholar's Gloves", q: 'uncommon', slot: 'hands', armor: 6, stats: { int: 3, sta: 1 }, sell: 85, icon: 'gloves:#5a5aa0' },
+  patchwork_legs: { name: 'Patchwork Leggings', q: 'uncommon', slot: 'legs', armor: 18, stats: { sta: 3, int: 2 }, sell: 120, icon: 'pants:#7a6a4a' },
+  reinforced_vest: { name: 'Reinforced Leather Vest', q: 'uncommon', slot: 'chest', armor: 40, stats: { str: 2, sta: 3 }, sell: 150, icon: 'chest:#7a5a3a' },
+  // boss drops
+  vex_blade: { name: "Vex's Whispering Blade", q: 'rare', slot: 'weapon', cls: 'warrior', wpn: [20, 32, 2.8], stats: { str: 6, sta: 4 }, sell: 700, icon: 'dagger:#d33' },
+  vex_wand: { name: 'Scepter of the Redmask', q: 'rare', slot: 'weapon', cls: 'mage', wpn: [11, 19, 2.8], stats: { int: 10, sta: 4 }, sell: 700, icon: 'staff:#e33' },
+  grizzik_goggles: { name: 'Soot-Stained Goggles', q: 'rare', slot: 'head', armor: 24, stats: { sta: 5, int: 4, str: 3 }, sell: 400, icon: 'goggles:#b8860b' },
+  // ---- Valcrest ----
+  silver_reliquary: { name: 'Silver Reliquary', q: 'quest', stack: 1, icon: 'relic:#d8dce8', questItem: true },
+  ember_shard: { name: 'Ember Shard', q: 'quest', stack: 20, icon: 'gem:#ff7a2a', questItem: true },
+  whiskers: { name: 'Whiskers', q: 'quest', stack: 1, icon: 'cat:#c8925a', questItem: true },
+  steel_broadsword: { name: 'Valcrest Steel Broadsword', q: 'common', slot: 'weapon', cls: 'warrior', wpn: [12, 20, 2.7], minLevel: 5, buy: 1400, sell: 280, icon: 'sword:#e0e8f0' },
+  runed_staff: { name: 'Runed Apprentice Staff', q: 'common', slot: 'weapon', cls: 'mage', wpn: [8, 14, 3.0], stats: { int: 4 }, minLevel: 5, buy: 1400, sell: 280, icon: 'staff:#c9f' },
+  mail_leggings: { name: 'City Guard Legplates', q: 'common', slot: 'legs', cls: 'warrior', armor: 40, stats: { sta: 2 }, minLevel: 5, buy: 1100, sell: 220, icon: 'pants:#8a96a8' },
+  silk_trousers: { name: 'Embroidered Silk Trousers', q: 'common', slot: 'legs', cls: 'mage', armor: 10, stats: { int: 3, sta: 2 }, minLevel: 5, buy: 1100, sell: 220, icon: 'pants:#5a3a8a' },
+  greater_potion: { name: 'Healing Draught', q: 'common', stack: 10, icon: 'flask:#ff4a6a', buy: 400, sell: 80, minLevel: 6, use: { heal: 320, potion: true }, desc: 'Instantly restores 320 health. (1 min cooldown)' },
+  honey_cake: { name: 'Valcrest Honey Cake', q: 'common', stack: 20, icon: 'bread:#e8b048', buy: 180, sell: 40, minLevel: 6, use: { food: 600, dur: 18 }, desc: 'Restores 600 health over 18 sec. Must remain seated while eating.' },
+  drill_sword: { name: "Sergeant's Drill Sword", q: 'uncommon', slot: 'weapon', cls: 'warrior', wpn: [8, 14, 2.5], stats: { str: 2, sta: 1 }, sell: 120, icon: 'sword:#b8c4d0' },
+  drill_staff: { name: 'Quarterstaff of Discipline', q: 'uncommon', slot: 'weapon', cls: 'mage', wpn: [6, 11, 3.0], stats: { int: 4, sta: 1 }, sell: 120, icon: 'staff:#d8c070' },
+  faithful_gauntlets: { name: 'Gauntlets of the Faithful', q: 'uncommon', slot: 'hands', cls: 'warrior', armor: 26, stats: { str: 2, sta: 3 }, sell: 150, icon: 'gloves:#d8d0b0' },
+  faithful_wraps: { name: 'Handwraps of the Faithful', q: 'uncommon', slot: 'hands', cls: 'mage', armor: 9, stats: { int: 4, sta: 2 }, sell: 150, icon: 'gloves:#f0e8d0' },
+  dawnguard_helm: { name: 'Dawnguard Helm', q: 'rare', slot: 'head', cls: 'warrior', armor: 48, stats: { str: 4, sta: 6 }, sell: 380, icon: 'helm:#f0d890' },
+  dawn_cowl: { name: 'Cowl of the Rising Dawn', q: 'rare', slot: 'head', cls: 'mage', armor: 16, stats: { int: 7, sta: 4 }, sell: 380, icon: 'hood:#f0d890' },
+  emberforged_boots: { name: 'Emberforged Sabatons', q: 'uncommon', slot: 'feet', cls: 'warrior', armor: 34, stats: { str: 3, sta: 3 }, sell: 210, icon: 'boots:#a0583a' },
+  starweave_slippers: { name: 'Starweave Slippers', q: 'uncommon', slot: 'feet', cls: 'mage', armor: 11, stats: { int: 5, sta: 2 }, sell: 210, icon: 'boots:#5a6ad8' },
+  watch_blade: { name: 'Blade of the City Watch', q: 'rare', slot: 'weapon', cls: 'warrior', wpn: [15, 25, 2.6], stats: { str: 4, sta: 3 }, sell: 520, icon: 'sword:#9ab8ff' },
+  spire_staff: { name: 'Staff of the Starry Spire', q: 'rare', slot: 'weapon', cls: 'mage', wpn: [9, 16, 3.0], stats: { int: 7, sta: 3 }, sell: 520, icon: 'staff:#9ab8ff' },
+};
+
+export const GREEN_POOL = ['brigand_hood', 'meadow_sandals', 'gnarled_staff', 'militia_axe', 'wolfhide_grips', 'scholar_gloves', 'patchwork_legs', 'reinforced_vest'];
+
+// Mob templates
+export const MOBS = {
+  wolf: { name: 'Greymane Wolf', lv: [1, 2], model: 'wolf', color: 0x777a80, scale: 1, radius: 0.9, junk: ['wolf_fang'], beast: true, aggro: 1 },
+  wolf_old: { name: 'Old Greymane', lv: [2, 3], model: 'wolf', color: 0x55585e, scale: 1.15, radius: 1.0, junk: ['wolf_fang'], beast: true, aggro: 1 },
+  boar: { name: 'Thicket Boar', lv: [2, 4], model: 'boar', color: 0x6b4a33, scale: 1, radius: 1.0, junk: ['boar_tusk'], beast: true, aggro: 0.7 },
+  thug: { name: 'Redmask Thug', lv: [3, 5], model: 'human', colors: { shirt: 0x6b2222, pants: 0x3a2f28, mask: 0xaa1111, skin: 0xd9a77f }, weapon: 'club', radius: 0.6, junk: ['torn_cloth', 'dull_coin'], humanoid: true, aggro: 1 },
+  cutpurse: { name: 'Redmask Cutpurse', lv: [4, 6], model: 'human', colors: { shirt: 0x3d2a2a, pants: 0x2a2420, mask: 0xaa1111, skin: 0xc8946c }, weapon: 'dagger', radius: 0.6, junk: ['torn_cloth', 'dull_coin'], humanoid: true, aggro: 1, atkSpeed: 1.5 },
+  crawler: { name: 'Shorecrawler', lv: [4, 6], model: 'crab', color: 0x2f7a7a, scale: 1, radius: 1.0, junk: ['crab_shell'], beast: true, aggro: 0.8 },
+  goblin: { name: 'Rustclaw Digger', lv: [6, 8], model: 'goblin', colors: { skin: 0x6b9a3a, shirt: 0x6b5233, pants: 0x4a3a26 }, weapon: 'pick', radius: 0.55, junk: ['rusty_gear'], humanoid: true, aggro: 1 },
+  geomancer: { name: 'Rustclaw Geomancer', lv: [6, 8], model: 'goblin', colors: { skin: 0x5f8f34, shirt: 0x8a3a1a, pants: 0x4a2a1a, hat: 0x8a3a1a }, weapon: 'staff', radius: 0.55, junk: ['rusty_gear'], humanoid: true, aggro: 1, caster: { name: 'Cinder Bolt', dmg: 1.35, cast: 2.2, color: 0xff7722, range: 24 } },
+  grizzik: { name: 'Foreman Grizzik', lv: [8, 8], elite: true, boss: true, model: 'goblin', colors: { skin: 0x58852f, shirt: 0x444444, pants: 0x332211, hat: 0xd4a017 }, weapon: 'axe', scale: 1.5, radius: 1.0, junk: ['rusty_gear'], humanoid: true, aggro: 1, special: { name: 'Ground Slam', cd: 12, radius: 8, dmg: 1.8 }, drops: ['grizzik_goggles'], respawn: 120 },
+  enforcer: { name: 'Redmask Enforcer', lv: [7, 9], model: 'human', colors: { shirt: 0x551515, pants: 0x221a16, mask: 0xaa1111, skin: 0xc8946c, helm: 0x555555 }, weapon: 'sword', radius: 0.65, scale: 1.08, junk: ['torn_cloth', 'dull_coin'], humanoid: true, aggro: 1 },
+  vex: { name: 'Vex the Redmask', lv: [9, 9], elite: true, boss: true, model: 'human', colors: { shirt: 0x220a0a, pants: 0x151010, mask: 0xdd1111, skin: 0xd9a77f, cape: 0x8a0a0a }, weapon: 'dagger', scale: 1.2, radius: 0.8, junk: ['dull_coin'], humanoid: true, aggro: 1, atkSpeed: 1.6, special: { name: 'Poisoned Blade', cd: 10, dot: 1.2 }, drops: ['vex_blade', 'vex_wand'], respawn: 120 },
+  rat: { name: 'Undercroft Rat', lv: [3, 4], model: 'rat', color: 0x6a5e52, scale: 1, radius: 0.5, wander: 2.5, junk: ['torn_cloth'], beast: true, aggro: 0.6, atkSpeed: 1.6 },
+  fennic: { name: 'Fennic the Quick', lv: [6, 6], boss: true, rareMob: true, model: 'human', colors: { shirt: 0x3a2a4a, pants: 0x221a2a, mask: 0x6a2a8a, skin: 0xd9a77f, cape: 0x4a2a5a }, weapon: 'dagger', radius: 0.6, junk: ['dull_coin'], humanoid: true, aggro: 1, atkSpeed: 1.5, special: { name: 'Dirty Trick', cd: 9, dot: 1.0 }, respawn: 60 },
+  dummy: { name: 'Training Dummy', lv: [5, 5], model: 'dummy', dummy: true, boss: true, radius: 0.6, aggro: 0 },
+};
+
+// Spawn groups: type, center, radius, count
+export const SPAWNS = [
+  { type: 'wolf', c: [-95, -40], r: 32, n: 6 },
+  { type: 'wolf', c: [-140, 10], r: 38, n: 7 },
+  { type: 'wolf_old', c: [-185, -45], r: 30, n: 6 },
+  { type: 'boar', c: [85, 85], r: 30, n: 7 },
+  { type: 'boar', c: [160, 95], r: 30, n: 6 },
+  { type: 'thug', c: [190, 20], r: 20, n: 7 },
+  { type: 'cutpurse', c: [185, -25], r: 20, n: 6 },
+  { type: 'crawler', c: [10, 175], r: 55, n: 12, shore: true },
+  { type: 'goblin', c: [160, -160], r: 28, n: 9 },
+  { type: 'geomancer', c: [165, -170], r: 22, n: 5 },
+  { type: 'grizzik', c: [168, -178], r: 0, n: 1 },
+  { type: 'enforcer', c: [-160, 160], r: 22, n: 8 },
+  { type: 'vex', c: [-172, 175], r: 0, n: 1 },
+  { type: 'rat', c: cp(-26, -28), r: 5, n: 8 },
+  { type: 'fennic', c: cp(-30, -34), r: 0, n: 1 },
+  { type: 'dummy', c: cp(-24, 20), r: 0, n: 1 },
+  { type: 'dummy', c: cp(-19, 20), r: 0, n: 1 },
+  { type: 'dummy', c: cp(-14, 20), r: 0, n: 1 },
+  { type: 'dummy', c: cp(-24, 26), r: 0, n: 1 },
+];
+
+// Ground objects (clickable quest items)
+export const OBJECT_SPAWNS = [
+  { item: 'grain_sack', quest: 'q_grain', name: 'Sack of Grain', pts: [[184, 12], [196, 26], [178, 30], [200, 10], [190, 38], [172, 16], [205, 30], [183, 2]] },
+  { item: 'lost_pick', quest: 'q_picks', name: "Dunstan's Pick", pts: [[150, -150], [172, -150], [148, -172], [160, -185], [178, -165], [142, -160], [168, -140], [180, -182]] },
+  { item: 'whiskers', quest: 'q_whiskers', name: 'Whiskers the cat', model: 'cat', pts: [cp(33, -31)] },
+];
+
+export const NPCS = {
+  hendry: { name: 'Marshal Hendry', title: 'Ashford Watch', pos: [2, -6], rot: 0, colors: { shirt: 0x2a4f8a, pants: 0x333333, skin: 0xd9a77f, helm: 0x9a9a9a, cape: 0x2a4f8a }, weapon: 'sword',
+    greet: 'Ashford stands, but only just. The wolves grow bold, the Redmask gang raids our farms, and the quarry has gone silent. We need every able hand.' },
+  oda: { name: 'Oda Fernwhistle', title: 'Tanner', pos: [-21, 4], rot: Math.PI / 2, colors: { shirt: 0x7a5a30, pants: 0x4a3a26, skin: 0xc8946c, hair: 0x222222 },
+    greet: 'Mind the drying racks, dear. Good hides are hard to come by these days.' },
+  gerta: { name: 'Gerta Hollowell', title: 'Provisioner', pos: [9, 9], rot: Math.PI, colors: { shirt: 0x8a6a3a, pants: 0x5a3a26, skin: 0xe0b08a, hair: 0xaa5522 }, vendor: ['bread', 'water', 'roast', 'cider', 'potion'],
+    greet: 'Fresh bread, cool water, and a draught or two for the brave. What can I get you?' },
+  harlan: { name: 'Harlan Steelbrow', title: 'Blacksmith', pos: [16, -4], rot: 0, colors: { shirt: 0x3a3a3a, pants: 0x2a2a2a, skin: 0xb07a55, hair: 0x111111 }, weapon: 'hammer', vendor: ['iron_sword', 'oak_staff', 'padded_cap', 'leather_boots'],
+    greet: "Steel's honest. Can't say the same for most folk. Looking to buy?" },
+  bram: { name: 'Farmer Bram', title: '', pos: [122, 38], rot: Math.PI / 2, colors: { shirt: 0x9a8a5a, pants: 0x4a5a7a, skin: 0xd9a77f, hair: 0x8a6a3a, hat: 0xc8b070 },
+    greet: "Them Redmasks took near everything that wasn't nailed down. And the boars got the rest." },
+  mira: { name: 'Mira Lakewood', title: 'Fisher', pos: [-12, 120], rot: Math.PI, colors: { shirt: 0x3a6a6a, pants: 0x3a3a2a, skin: 0xe0b08a, hair: 0x332211 },
+    greet: 'The lake used to be so peaceful. Now the shorecrawlers snap at anything that moves.' },
+  dunstan: { name: 'Foreman Dunstan', title: 'Ashford Quarry', pos: [118, -112], rot: -Math.PI / 4, colors: { shirt: 0x6a5a4a, pants: 0x3a3a3a, skin: 0xc8946c, hair: 0x999999, hat: 0xd4a017 }, weapon: 'pick',
+    greet: 'Goblins! Rustclaw goblins, crawled up out of the deep tunnels and took my quarry right from under me.' },
+  // ---- Valcrest ----
+  ironvale: { name: 'Captain Rhosa Ironvale', title: 'Valcrest City Watch', pos: cp(3.5, 48), rot: 0, colors: { shirt: 0x2a4f8a, pants: 0x2a2a2a, skin: 0xc8946c, hair: 0x3a1a0a, helm: 0xb8c0c8, cape: 0x2a4f8a, shoulders: 0xb8c0c8 }, weapon: 'sword',
+    greet: 'Welcome to Valcrest, traveler. Keep the peace, mind the cutpurses, and you will find the capital a fine place.' },
+  elowen: { name: 'High Priestess Elowen', title: 'Cathedral of the Dawn', pos: cp(24, 3), rot: -Math.PI / 2, colors: { shirt: 0xf0ead8, pants: 0xe0d8c0, skin: 0xf0c8a0, hair: 0xe8d8a0, robe: 0xf0ead8 }, weapon: 'staff',
+    greet: 'May the dawn find you well. The Cathedral\'s doors are open to all who need comfort.' },
+  quill: { name: 'Archmage Tobias Quill', title: 'Spire of Stars', pos: cp(-29, 3), rot: Math.PI / 2, colors: { shirt: 0x3a2a8a, pants: 0x2a1a5a, skin: 0xe0b08a, hair: 0xcccccc, hat: 0x3a2a8a, beard: 0xdddddd, robe: 0x3a2a8a }, weapon: 'staff',
+    greet: 'Hm? Oh, a visitor. Do mind the floating crystals, they are rather temperamental this week.' },
+  regent: { name: 'Lord Regent Cedric Ashworth', title: 'Regent of Valcrest', pos: cp(0, -31), rot: 0, colors: { shirt: 0x6a1a2a, pants: 0x2a1a1a, skin: 0xe0b08a, hair: 0x5a3a1a, beard: 0x5a3a1a, cape: 0x8a1a2a, shoulders: 0xd4a017 }, weapon: 'sword',
+    greet: 'The realm is wide and its troubles many. Speak, and be brief. Or do not be brief, if your news is good.' },
+  brannock: { name: 'Sergeant Brannock', title: 'Training Yard', pos: cp(-11, 25), rot: Math.PI / 2, colors: { shirt: 0x6a2a1a, pants: 0x3a2a1a, skin: 0xb07a55, hair: 0x222222, beard: 0x222222, shoulders: 0x888888 }, weapon: 'sword',
+    greet: 'Shoulders back! Feet apart! Oh, you are not a recruit. Still, you could stand to work on that stance.' },
+  marta: { name: 'Marta Copperkettle', title: 'Innkeeper', pos: cp(10, 27), rot: Math.PI / 2, colors: { shirt: 0x8a3a2a, pants: 0x4a3a2a, skin: 0xe8b890, hair: 0xb04a1a }, vendor: ['bread', 'water', 'roast', 'cider', 'honey_cake'],
+    greet: 'Welcome to the Copper Kettle! Sit, eat, and do not mind the bard, he only knows four songs.' },
+  pip: { name: 'Pip', title: 'Street Urchin', pos: cp(-3, 15.5), rot: Math.PI, scale: 0.62, colors: { shirt: 0x7a6a4a, pants: 0x4a3a2a, skin: 0xe8b890, hair: 0x8a5a2a },
+    greet: 'You got a copper? No? Then maybe you got two minutes to help a fella out.' },
+  hale: { name: 'Gideon Hale', title: 'Weaponsmith', pos: cp(-6, 34), rot: Math.PI / 2, colors: { shirt: 0x3a3a3a, pants: 0x2a2a2a, skin: 0xc8946c, hair: 0x555555, beard: 0x555555 }, weapon: 'hammer', vendor: ['iron_sword', 'oak_staff', 'steel_broadsword', 'runed_staff'],
+    greet: 'Valcrest steel, folded and tempered. Better than anything you will find out in the farmlands.' },
+  sabine: { name: 'Sabine Loomwright', title: 'Clothier & Armorer', pos: cp(6, 36), rot: -Math.PI / 2, colors: { shirt: 0x5a3a8a, pants: 0x3a2a4a, skin: 0xf0c8a0, hair: 0x1a1a1a }, vendor: ['padded_cap', 'leather_boots', 'mail_leggings', 'silk_trousers'],
+    greet: 'Silk, wool, and good honest mail. Let me guess, you would like something that is not covered in wolf hair?' },
+  ilsa: { name: 'Ilsa Brightwater', title: 'Alchemist', pos: cp(8.0, -4.3), rot: 2.06, colors: { shirt: 0x2a6a5a, pants: 0x2a3a3a, skin: 0xe0b08a, hair: 0xd8c89a }, vendor: ['potion', 'greater_potion', 'water', 'cider'],
+    greet: 'Draughts and tonics, brewed fresh this morning. Mostly fresh. Do not drink the green one.' },
+};
+
+export const QUESTS = {
+  q_wolves: { name: 'Wolves at the Gate', giver: 'hendry', turnin: 'hendry', level: 1, req: [],
+    text: 'The Greymane wolves of Greywood have grown bold, stalking right up to our fences at night. West of the village, along the road, you will find them.\n\nThin their numbers. Slay 8 Greymane Wolves and return to me.',
+    obj: [{ type: 'kill', mob: ['wolf', 'wolf_old'], count: 8, label: 'Greymane Wolves slain' }],
+    prog: 'Have you dealt with the wolves?', done: 'Good work. The night watch will sleep a little easier.', xp: 350, money: 60 },
+  q_pelts: { name: 'Pelts for the Tanner', giver: 'oda', turnin: 'oda', level: 1, req: [],
+    text: "Winter will come whether we're ready or not, and the village needs warm cloaks. Greymane wolves have the thickest pelts in the vale.\n\nBring me 6 Greymane Pelts and I'll stitch you something nice for your trouble.",
+    obj: [{ type: 'collect', item: 'wolf_pelt', count: 6, label: 'Greymane Pelt' }],
+    prog: 'Any luck with those pelts?', done: "Oh, these are lovely! Here, I made these from last season's hides.", xp: 350, money: 50,
+    rewards: { warrior: ['tanner_gauntlets'], mage: ['tanner_gloves'] } },
+  q_to_bram: { name: 'Word to Millbrook', giver: 'hendry', turnin: 'bram', level: 2, req: ['q_wolves'],
+    text: 'Farmer Bram sent a runner yesterday — something about bandits in his fields. Head east along the road to Millbrook Farms and see what he needs.',
+    obj: [], prog: '', done: "The Marshal sent you? Thank goodness. I've been waiting for help for days.", xp: 150, money: 0 },
+  q_boars: { name: 'Thicket Boars', giver: 'bram', turnin: 'bram', level: 2, req: ['q_to_bram'],
+    text: "The thicket boars root up whatever the bandits leave behind. If I'm to have any harvest at all, they've got to go.\n\nKill 8 Thicket Boars around the farms.",
+    obj: [{ type: 'kill', mob: ['boar'], count: 8, label: 'Thicket Boars slain' }],
+    prog: 'Still hear them squealing out there...', done: 'Ha! That ought to keep them away for a season.', xp: 450, money: 80 },
+  q_grain: { name: 'Stolen Harvest', giver: 'bram', turnin: 'bram', level: 3, req: ['q_boars'],
+    text: "The Redmask gang hauled my grain to their camp east of the fields. Those sacks are all that stands between my family and a hungry winter.\n\nRecover 8 Sacks of Grain from the bandit camp. Watch yourself — they won't give it up quietly.",
+    obj: [{ type: 'collect', item: 'grain_sack', count: 8, label: 'Sack of Grain' }],
+    prog: 'Did you find my grain?', done: "Every sack! I don't know how to repay you... take these, they're my son's, but he'd want you to have them.", xp: 550, money: 120,
+    rewards: { warrior: ['farmhand_boots'], mage: ['soft_slippers'] } },
+  q_redmask: { name: 'The Redmask Gang', giver: 'hendry', turnin: 'hendry', level: 3, req: ['q_wolves'],
+    text: 'The Redmask gang has set up camp east of Millbrook Farms. Thugs, cutpurses, the lot of them.\n\nStrike at them. Kill 6 Redmask Thugs and 4 Redmask Cutpurses and show them Ashford is not easy prey.',
+    obj: [{ type: 'kill', mob: ['thug'], count: 6, label: 'Redmask Thugs slain' }, { type: 'kill', mob: ['cutpurse'], count: 4, label: 'Redmask Cutpurses slain' }],
+    prog: 'The Redmasks still roam free.', done: "Well fought. Take this — the armory can spare it, and you've earned it.", xp: 650, money: 150,
+    rewards: { warrior: ['ringmail_vest'], mage: ['ashford_robe'] } },
+  q_to_mira: { name: 'Down by the Lake', giver: 'bram', turnin: 'mira', level: 4, req: ['q_grain'],
+    text: "My cousin Mira fishes down at Mirrormere Lake, south of Ashford. She's been having trouble with the shorecrawlers. Would you look in on her?",
+    obj: [], prog: '', done: "Bram sent you? He always did worry. But I'm glad you're here.", xp: 200, money: 0 },
+  q_crawlers: { name: 'Snapping Shores', giver: 'mira', turnin: 'mira', level: 4, req: ['q_to_mira'],
+    text: "The shorecrawlers came up out of the deep water this spring and haven't left. I can't even get to my boat.\n\nKill 8 Shorecrawlers along the shore.",
+    obj: [{ type: 'kill', mob: ['crawler'], count: 8, label: 'Shorecrawlers slain' }],
+    prog: 'Watch those claws.', done: 'The shore is quiet for the first time in weeks. Thank you.', xp: 700, money: 160 },
+  q_pearls: { name: 'Pearls of Mirrormere', giver: 'mira', turnin: 'mira', level: 4, req: ['q_to_mira'],
+    text: "The crawlers swallow lake pearls — they like the shine. I sell them in town to make ends meet.\n\nBring me 6 Lake Pearls from the shorecrawlers and I'll give you something woven with the leftover thread.",
+    obj: [{ type: 'collect', item: 'lake_pearl', count: 6, label: 'Lake Pearl' }],
+    prog: 'Any pearls?', done: 'Beautiful! These will fetch a fair price. Here, as promised.', xp: 700, money: 140,
+    rewards: { warrior: ['tidewalker_legs'], mage: ['pearlweave_legs'] } },
+  q_to_dunstan: { name: 'Silence at the Quarry', giver: 'hendry', turnin: 'dunstan', level: 5, req: ['q_redmask'],
+    text: "No stone shipment from the quarry in a week, and no word from Foreman Dunstan. Follow the road northeast and find out what's happened.",
+    obj: [], prog: '', done: "Finally, someone from the village! Keep your voice down — they're right over that ridge.", xp: 250, money: 0 },
+  q_quarry: { name: 'Rustclaw Infestation', giver: 'dunstan', turnin: 'dunstan', level: 5, req: ['q_to_dunstan'],
+    text: 'Rustclaw goblins swarmed my quarry. Diggers with picks, and those fire-flinging geomancers.\n\nDrive them out. Slay 8 Rustclaw Diggers and 4 Rustclaw Geomancers.',
+    obj: [{ type: 'kill', mob: ['goblin'], count: 8, label: 'Rustclaw Diggers slain' }, { type: 'kill', mob: ['geomancer'], count: 4, label: 'Rustclaw Geomancers slain' }],
+    prog: 'Are they still down there?', done: "That'll shake them. But they've got a leader...", xp: 900, money: 200 },
+  q_picks: { name: 'Tools of the Trade', giver: 'dunstan', turnin: 'dunstan', level: 5, req: ['q_to_dunstan'],
+    text: "My crew dropped their picks when we fled. Good steel, every one. The goblins left them lying all over the pit.\n\nRecover 6 of my picks from the quarry floor.",
+    obj: [{ type: 'collect', item: 'lost_pick', count: 6, label: "Dunstan's Pick" }],
+    prog: 'Found any of my tools?', done: "These'll get us digging again. Here — my old hardhat. It's saved my skull more than once.", xp: 900, money: 200,
+    rewards: { warrior: ['miners_helm'], mage: ['lantern_hood'] } },
+  q_grizzik: { name: 'Foreman of the Pit', giver: 'dunstan', turnin: 'dunstan', level: 6, req: ['q_quarry'],
+    text: "Their boss calls himself 'Foreman Grizzik'. Took my title AND my quarry! He's at the bottom of the pit, big as an ogre and twice as mean.\n\nThis one's tough. Be ready. Bring me proof he's done for.",
+    obj: [{ type: 'kill', mob: ['grizzik'], count: 1, label: 'Foreman Grizzik slain' }],
+    prog: "He's still down there, isn't he?", done: 'Ha! The quarry is ours again! Take this — pulled it out of his pile of loot myself.', xp: 1300, money: 400,
+    rewards: { warrior: ['grizzik_cleaver'], mage: ['ember_rod'] } },
+  q_hideout: { name: 'The Redmask Hideout', giver: 'hendry', turnin: 'hendry', level: 7, req: ['q_redmask', 'q_to_dunstan'],
+    text: "Our scouts found where the Redmasks really nest — a fortified hideout in the far southwest of the vale. Their leader, Vex, is there with his best.\n\nEnd this. Kill 6 Redmask Enforcers and Vex the Redmask himself.",
+    obj: [{ type: 'kill', mob: ['enforcer'], count: 6, label: 'Redmask Enforcers slain' }, { type: 'kill', mob: ['vex'], count: 1, label: 'Vex the Redmask slain' }],
+    prog: 'Vex still lives?', done: 'Vex is dead and the Redmask gang is broken. Goldmeadow Vale owes you a great debt, hero.', xp: 1600, money: 800,
+    rewards: { warrior: ['vanguard_plate'], mage: ['ember_robe'] } },
+  // ---- Valcrest ----
+  q_to_city: { name: 'The Road to Valcrest', giver: 'hendry', turnin: 'ironvale', level: 3, req: ['q_wolves'],
+    text: "You have done well by Ashford. It is time the capital heard of it, and of the trouble brewing in the vale.\n\nFollow the north road to Valcrest and report to Captain Ironvale at the South Gate. Take a look around while you're there. There's nothing like it.",
+    obj: [], prog: '', done: "Hendry's report? About time someone noticed the vale. Welcome to Valcrest.", xp: 250, money: 50 },
+  q_tour: { name: 'Know Your Capital', giver: 'ironvale', turnin: 'ironvale', level: 3, req: ['q_to_city'],
+    text: "First time in the capital? Then do yourself a favor and see it properly before you get lost.\n\nVisit the Cathedral of the Dawn, the Spire of Stars, the Regent's Keep and the Copper Kettle. Any guard will point you the right way.",
+    obj: [{ type: 'explore', spot: 'cathedral', count: 1, label: 'Cathedral of the Dawn visited' }, { type: 'explore', spot: 'spire', count: 1, label: 'Spire of Stars visited' },
+      { type: 'explore', spot: 'keep', count: 1, label: "Regent's Keep visited" }, { type: 'explore', spot: 'tavern', count: 1, label: 'Copper Kettle visited' }],
+    prog: 'Seen the sights yet?', done: "Now you know your way around. Here, the Watch pays for a good pair of eyes.", xp: 400, money: 120 },
+  q_mettle: { name: 'Prove Your Mettle', giver: 'brannock', turnin: 'brannock', level: 3, req: [],
+    text: "You there! You've got the look of someone who swings first and thinks later. Good. Now learn to swing properly.\n\nStrike the training dummies 12 times. Abilities count. Show me some form!",
+    obj: [{ type: 'hit', mob: ['dummy'], count: 12, label: 'Training dummy strikes' }],
+    prog: 'Those dummies will not beat themselves.', done: "Not bad. Not good either, but not bad. Take this, it'll serve you better than that toothpick.", xp: 350, money: 40,
+    rewards: { warrior: ['drill_sword'], mage: ['drill_staff'] } },
+  q_rats: { name: 'Cellar Dwellers', giver: 'marta', turnin: 'marta', level: 3, req: [],
+    text: "Rats! Big as cats, bold as Redmasks. They come up from the Undercroft, the old cellars in the northwest Old Quarter, and they've been at my flour.\n\nThin them out for me, 8 should do it, and supper's on the house.",
+    obj: [{ type: 'kill', mob: ['rat'], count: 8, label: 'Undercroft Rats slain' }],
+    prog: 'Still hearing scratching in the walls...', done: "Bless you! The flour's safe. Here, something warm for the road.", xp: 450, money: 90,
+    rewards: { warrior: ['roast'], mage: ['cider'] } },
+  q_whiskers: { name: "Where's Whiskers?", giver: 'pip', turnin: 'pip', level: 3, req: [],
+    text: "My cat Whiskers ran off when the bells rang. She's ginger, she bites, and she likes high places and flowers.\n\nI looked everywhere near the plaza. Maybe the Queen's Garden? That's the park up northeast. Please find her!",
+    obj: [{ type: 'collect', item: 'whiskers', count: 1, label: 'Whiskers found' }],
+    prog: 'Did you find her? Did she bite you?', done: "WHISKERS! You found her! She bit you, didn't she. Here, it's all I've got... it's a lot, actually, I've been saving.", xp: 300, money: 150 },
+  q_alms: { name: 'Bread for the Needy', giver: 'elowen', turnin: 'elowen', level: 4, req: [],
+    text: "The winter refugees from the vale sleep on the Cathedral steps. We feed who we can, but our stores run thin.\n\nBring me 5 Loaves of Rye Bread. Any innkeeper or provisioner sells them.",
+    obj: [{ type: 'collect', item: 'bread', count: 5, label: 'Loaf of Rye Bread' }],
+    prog: 'The hungry are patient, but not endlessly so.', done: 'Your kindness will be remembered at dawn prayers. Please, take these, blessed by the sisters.', xp: 500, money: 60,
+    rewards: { warrior: ['faithful_gauntlets'], mage: ['faithful_wraps'] } },
+  q_relic: { name: 'The Stolen Reliquary', giver: 'elowen', turnin: 'elowen', level: 5, req: ['q_alms'],
+    text: "A silver reliquary was stolen from our altar. The guards say the thief sold it to the Redmask gang, the bandits east of Millbrook Farms.\n\nPlease, recover it. It holds the ashes of the Cathedral's founder.",
+    obj: [{ type: 'collect', item: 'silver_reliquary', count: 1, label: 'Silver Reliquary' }],
+    prog: 'Any word of the reliquary?', done: 'You found it! Untouched, the dawn be praised. Wear this in the light, champion.', xp: 900, money: 250,
+    rewards: { warrior: ['dawnguard_helm'], mage: ['dawn_cowl'] } },
+  q_shards: { name: 'Volatile Shards', giver: 'quill', turnin: 'quill', level: 6, req: [],
+    text: "The Rustclaw geomancers at the quarry carry ember shards: crystallised fire, terribly unstable, terribly interesting.\n\nBring me 6 Ember Shards. Carry them gently. Very gently.",
+    obj: [{ type: 'collect', item: 'ember_shard', count: 6, label: 'Ember Shard' }],
+    prog: 'Not dropped any, I hope?', done: 'Marvellous! Still warm. Here, enchanted by my own hand. Mostly by my own hand.', xp: 1000, money: 220,
+    rewards: { warrior: ['emberforged_boots'], mage: ['starweave_slippers'] } },
+  q_fennic: { name: 'A Thief in Valcrest', giver: 'ironvale', turnin: 'ironvale', level: 5, req: ['q_tour'],
+    text: "Purses vanish, stalls get robbed, and the Cathedral was hit too. It all leads back to one man: Fennic the Quick.\n\nHe hides in the deepest corner of the Undercroft in the Old Quarter. Bring him to justice.",
+    obj: [{ type: 'kill', mob: ['fennic'], count: 1, label: 'Fennic the Quick defeated' }],
+    prog: 'Fennic is still loose in my city.', done: 'Quick, was he? Not quick enough. The Watch is in your debt, take this blade with our thanks.', xp: 1100, money: 300,
+    rewards: { warrior: ['watch_blade'], mage: ['spire_staff'] } },
+  q_audience: { name: 'An Audience with the Regent', giver: 'ironvale', turnin: 'regent', level: 7, req: ['q_fennic'],
+    text: "The Lord Regent wants to meet the one who caught Fennic. That doesn't happen often.\n\nClimb the hill to the Regent's Keep in the north. Stand up straight.",
+    obj: [], prog: '', done: 'So you are the one Ironvale keeps praising. Good. I have need of capable people.', xp: 400, money: 0 },
+  q_champion: { name: 'Champion of Valcrest', giver: 'regent', turnin: 'regent', level: 8, req: ['q_audience', 'q_hideout'],
+    text: "Vex the Redmask is dead, by your hand I am told. The vale is safe and the capital rests easier.\n\nKneel... figuratively. Return to me when you are ready, and Valcrest will honour you as its Champion.",
+    obj: [], prog: '', done: 'By the authority of the throne, I name you Champion of Valcrest. Look up. The city celebrates you tonight.', xp: 1500, money: 1500, title: 'Champion of Valcrest' },
+};
+
+// Item drops tied to quests
+export const QUEST_DROPS = {
+  wolf: [{ item: 'wolf_pelt', quest: 'q_pelts', chance: 0.6 }],
+  wolf_old: [{ item: 'wolf_pelt', quest: 'q_pelts', chance: 0.7 }],
+  crawler: [{ item: 'lake_pearl', quest: 'q_pearls', chance: 0.5 }],
+  thug: [{ item: 'silver_reliquary', quest: 'q_relic', chance: 0.2 }],
+  cutpurse: [{ item: 'silver_reliquary', quest: 'q_relic', chance: 0.3 }],
+  geomancer: [{ item: 'ember_shard', quest: 'q_shards', chance: 0.65 }],
+};
+
+export const REGIONS = [
+  { name: 'Ashford', c: [0, 0], r: 60 },
+  { name: 'Greywood', c: [-140, -20], r: 95 },
+  { name: 'Millbrook Farms', c: [120, 55], r: 75 },
+  { name: 'Brambleback Camp', c: [190, 5], r: 40 },
+  { name: 'Mirrormere Lake', c: [10, 175], r: 75 },
+  { name: 'Rustclaw Quarry', c: [160, -160], r: 60 },
+  { name: 'Redmask Hideout', c: [-165, 165], r: 45 },
+  { name: 'Valcrest', c: [10, -172], r: 66 },
+];
+export const ZONE_NAME = 'Goldmeadow Vale';
+export const GRAVEYARD = [14, -24];
+export const START_POS = [0, 14];

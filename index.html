@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Goldmeadow Vale</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700;800;900&family=Cinzel:wght@600;700&display=swap">
+<link rel="stylesheet" href="./css/style.css">
+<script type="importmap">
+{ "imports": { "three": "./node_modules/three/build/three.module.js", "three/addons/": "./node_modules/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="game"></div>
+
+<div id="createScreen">
+  <h1>Goldmeadow Vale</h1>
+  <div class="sub">A small adventure in a quiet corner of the world</div>
+  <div id="classCards"></div>
+  <div class="createRow">
+    <input id="charName" maxlength="14" placeholder="Character name" autocomplete="off">
+    <button class="btn big" id="btnCreate">Enter World</button>
+  </div>
+  <div id="continueBox">
+    <div id="continueText"></div>
+    <button class="btn" id="btnContinue">Continue</button>
+  </div>
+  <div class="padhint">Controller: D-pad to choose, A to confirm</div>
+  <div class="padDiag small" id="padDiagCreate"></div>
+  <div class="credits">Single-player • Progress saves automatically in your browser</div>
+</div>
+
+<div id="hud">
+  <div id="plates"></div>
+  <div id="floaters"></div>
+
+  <div id="pFrame" class="frame">
+    <div class="portrait" id="pIcon"></div><div class="lvl" id="pLvl">1</div>
+    <div class="nm" id="pName">Hero</div>
+    <div class="bar"><div class="fill" id="pHp"></div><span id="pHpText"></span></div>
+    <div class="bar"><div class="fill" id="pRes"></div><span id="pResText"></span></div>
+    <div class="auras" id="pAuras"></div>
+  </div>
+  <div id="tFrame" class="frame">
+    <div id="tElite">ELITE</div>
+    <div class="portrait" id="tIcon"></div><div class="lvl" id="tLvl">1</div>
+    <div class="nm" id="tName">Target</div>
+    <div class="bar"><div class="fill" id="tHp"></div><span id="tHpText"></span></div>
+    <div class="bar" id="tCast"><div class="fill"></div><span></span></div>
+    <div class="auras" id="tAuras"></div>
+  </div>
+
+  <div id="mmWrap"><div id="zoneName">Ashford</div><div id="mmRing"><canvas id="minimap" width="360" height="360"></canvas><div id="mmN">N</div></div><div id="coords"></div></div>
+  <div id="tracker"></div>
+  <div id="chatLog" class="ia"></div>
+  <input id="chatInput" class="ia" maxlength="120" placeholder="Say something... (/g for General, /wave, /dance)" autocomplete="off">
+  <div id="chatHint">Enter to chat</div>
+
+  <div id="castBar"><div id="castFill"></div><div id="castText"></div></div>
+  <div id="bottom" class="ia">
+    <div id="actionBar"></div>
+    <div id="xpBar"><div id="xpFill"></div><div id="xpText"></div></div>
+  </div>
+  <div id="moneyBar" class="ia"></div>
+  <div id="menuBar" class="ia">
+    <div data-toggle="charWin" title="Character (C)" data-icon="person"></div>
+    <div data-toggle="bagWin" title="Bags (B)" data-icon="bag"></div>
+    <div data-toggle="questWin" title="Quest Log (L)" data-icon="scroll"></div>
+    <div data-toggle="mapWin" title="Map (M)" data-icon="map"></div>
+    <div data-toggle="helpWin" title="Help (H)" data-icon="question"></div>
+    <div id="btnSound" title="Toggle sound" data-icon="speaker"></div>
+  </div>
+
+  <div id="errorText"></div>
+  <div id="toast"></div>
+  <div id="bigText"></div>
+  <div id="zoneText"></div>
+
+  <div id="bagWin" class="win ia"><span class="close" data-close="bagWin">×</span><h2>Backpack</h2><div id="bagGrid"></div><div id="bagMoney"></div></div>
+  <div id="charWin" class="win ia"><span class="close" data-close="charWin">×</span><h2 id="charTitle">Character</h2><div id="charSlots"></div><div id="charStats"></div></div>
+  <div id="questWin" class="win ia"><span class="close" data-close="questWin">×</span><h2>Quest Log</h2><div class="cols"><div id="qlList"></div><div id="qlDetail"></div></div></div>
+  <div id="npcWin" class="win ia"><span class="close" data-close="npcWin">×</span><h2 id="npcTitle">NPC</h2><div id="npcBody"></div></div>
+  <div id="lootWin" class="win ia"><span class="close" data-close="lootWin">×</span><h2 id="lootTitle">Loot</h2><div id="lootList"></div><div class="btns"><button class="btn" id="lootAll">Take All</button></div></div>
+  <div id="mapWin" class="win ia"><span class="close" data-close="mapWin">×</span><h2>Map of Goldmeadow Vale</h2><canvas id="worldMap" width="640" height="640"></canvas></div>
+  <div id="helpWin" class="win ia"><span class="close" data-close="helpWin">×</span><h2>How to Play</h2>
+    <table class="padhelp">
+      <tr><td>Left stick</td><td>Move (you face where the camera looks)</td></tr>
+      <tr><td>Right stick</td><td>Camera &nbsp;·&nbsp; <b>R3</b> reset camera &nbsp;·&nbsp; <b>L3</b> autorun</td></tr>
+      <tr><td>A</td><td>Jump &nbsp;·&nbsp; in menus: select</td></tr>
+      <tr><td>B</td><td>Back / close window · cancel cast · clear target</td></tr>
+      <tr><td>X</td><td>Interact: talk, loot, collect (or attack your target)</td></tr>
+      <tr><td>Y</td><td>Target next enemy</td></tr>
+      <tr><td>RT, LT, D-pad, RB</td><td>Abilities 1 – 7 (D-pad navigates when a window is open)</td></tr>
+      <tr><td>LB + D-pad</td><td>↑ Character · → Bags · ↓ Map · ← Quest log</td></tr>
+      <tr><td>Start / Back</td><td>Bags / Quest log · Back switches between open windows</td></tr>
+    </table>
+    <table class="kbhelp">
+      <tr><td>W / S</td><td>Move forward / backward</td></tr>
+      <tr><td>A / D</td><td>Turn (strafe while holding right mouse)</td></tr>
+      <tr><td>Q / E</td><td>Strafe left / right</td></tr>
+      <tr><td>Space</td><td>Jump &nbsp;·&nbsp; <b>R</b> autorun</td></tr>
+      <tr><td>Left-drag</td><td>Rotate camera</td></tr>
+      <tr><td>Right-drag</td><td>Steer character with mouse (both buttons = run)</td></tr>
+      <tr><td>Mouse wheel</td><td>Zoom</td></tr>
+      <tr><td>Left-click</td><td>Select target</td></tr>
+      <tr><td>Right-click</td><td>Attack enemy · Talk to NPC · Loot corpse · Collect object</td></tr>
+      <tr><td>Tab</td><td>Target nearest enemy &nbsp;·&nbsp; <b>F</b> start auto-attack</td></tr>
+      <tr><td>1 – 7</td><td>Use abilities (more unlock as you level)</td></tr>
+      <tr><td>Enter</td><td>Chat with players nearby (/g General, /wave, /dance, /cheer)</td></tr>
+      <tr><td>B / C / L / M</td><td>Bags / Character / Quest log / Map</td></tr>
+      <tr><td>Esc</td><td>Close windows · cancel cast · clear target</td></tr>
+      <tr><td>G</td><td>Toggle graphics quality (bloom, grass, shadow detail)</td></tr>
+      <tr><td>N</td><td>Toggle music (the speaker button mutes everything)</td></tr>
+      <tr><td>/time, /weather</td><td>Chat commands: <b>/time 21</b> · <b>/weather clear|cloudy|rain|storm</b></td></tr>
+    </table>
+    <h4>Controller status</h4><div class="padDiag" id="padDiag"></div>
+    <p style="color:#ccc;font-size:13px">Find NPCs with a yellow <b style="color:#ffd200">!</b> above their heads to pick up quests, and return to a yellow <b style="color:#ffd200">?</b> to turn them in. Eat and drink (right-click food in your bags) to recover between fights. Reach level 10 and defeat Vex the Redmask to free the vale!</p>
+  </div>
+  <div id="deathWin" class="win ia"><p>You have died.</p><button class="btn big" id="btnRelease">Release Spirit</button></div>
+</div>
+<div id="tooltip"></div>
+
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

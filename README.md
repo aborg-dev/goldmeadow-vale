@@ -1,0 +1,117 @@
+# Goldmeadow Vale
+
+A small single-player browser RPG in the style of classic MMO starter zones. You get one
+zone with a walled capital city, two classes, 24 quests, levels 1–10, and two elite bosses.
+
+## Run
+
+ES modules don't load over `file://`, so serve the folder over HTTP:
+
+```sh
+npm start              # python3 serve.py 8000 (no-cache static server)
+# then open http://localhost:8000
+```
+
+Three.js is vendored in `node_modules/` (run `npm install` if it's missing). Nothing else is needed.
+Progress saves automatically to `localStorage`.
+
+## Controls
+
+| Key | Action |
+|---|---|
+| W/S, A/D, Q/E | Move, turn, strafe (A/D strafe while holding right mouse) |
+| Space / R | Jump / autorun |
+| Left-drag / Right-drag | Orbit camera / steer character (both buttons = run) |
+| Left-click / Right-click | Select / attack, talk, loot, collect |
+| Tab, F | Next enemy, start auto-attack |
+| 1–7 | Abilities |
+| B C L M H | Bags, Character, Quest log, Map, Help |
+| G | Toggle graphics quality (bloom, grass, shadow detail) |
+| N | Toggle music (the speaker button mutes all sound) |
+
+## Valcrest, the capital
+
+Take the north road out of Ashford (Marshal Hendry sends you there after *Wolves at the Gate*). The walled
+city has these places:
+
+- the Crown Plaza, with its fountain and market stalls
+- the Cathedral of the Dawn
+- the Spire of Stars, a mage tower
+- the Regent's Keep on the hill
+- the Copper Kettle tavern, with a bard
+- a training yard with dummies
+- the Queen's Garden
+- the rat-infested Undercroft in the Old Quarter
+
+The city has 10 quests and new vendors. Its quests ask you to tour the landmarks, hit training dummies, clear the
+Undercroft rats, find a lost cat, track down a thief, and finally become *Champion of Valcrest*.
+
+Citizens run errands and chat, guards patrol, kids play tag, pigeons scatter, and the cathedral bells ring. Talk
+to any guard (right-click) for directions, which marks the destination on your minimap and map.
+
+## Look & atmosphere
+
+The renderer aims for a moody Nordic-survival look:
+
+- **Textures:** chunky pixel-art textures are generated in code (soil, rock, planks, stone blocks, shingles, bark,
+  needles) and drawn with nearest-neighbour filtering.
+- **Fog:** thick height fog that catches the sunlight, with god rays when you face the sun.
+- **Forests and grass:** tall tiered pine forests and swaying grass.
+- **Color:** a split-toned color grade.
+- **Day and night:** a full cycle of 20 real minutes, with starry, moonlit nights and lamps that light up after dusk.
+- **Weather:** it changes on its own (clear, overcast, rain, thunderstorms).
+
+Try `/time 6` (sunrise), `/time 18`, `/time 23`, or `/weather storm` in chat. Press **G** for a lighter Low mode
+if your GPU struggles.
+
+## Other players
+
+Sixteen simulated players share the vale. They pick hunting grounds that match their level,
+quest at the hubs, rest after fights, die and run back from the graveyard, level up, and chat
+in General. They leave alone mobs you've tagged (gray nameplates mean someone else tagged that mob).
+If you're losing a fight, a nearby player may jump in to help, and the kill still counts for you.
+Press **Enter** to talk to them; try `/wave`, `/dance`, `/cheer`, or `/g <message>` for General.
+Right-click a player to wave. Max-level characters occasionally log off and are replaced by new low-level ones.
+
+## Controller
+
+Any controller the browser reports with the standard (Xbox-style) layout works.
+**Steam Controller:** keep Steam running and give the browser the *Gamepad* Steam Input
+template (for example, add the browser as a non-Steam game, or set the Desktop configuration
+to Gamepad). With that template the right trackpad acts as the right stick. Without Steam
+Input the controller falls back to mouse/keyboard emulation, which also works with the game.
+
+If the controller doesn't respond, open Help (H). Its **Controller status** section shows every pad the browser
+detects, its mapping, and live button and stick values. The character screen shows the same thing. Open the game at
+`http://localhost:8000`, because browsers block controllers on non-secure addresses such as a LAN IP.
+
+| Button | Action |
+|---|---|
+| Left stick / Right stick | Move (you face where the camera looks) / camera |
+| A / B | Jump / back, close, cancel, clear target |
+| X / Y | Interact (talk, loot, collect, or attack) / target next enemy |
+| RT, LT, D-pad ↑→↓←, RB | Abilities 1–7 |
+| LB + D-pad | Character / Bags / Map / Quest log |
+| Start / Back | Bags / Quest log (Back switches windows when menus are open) |
+| L3 / R3 | Autorun / reset camera |
+
+When a window is open, the D-pad moves a highlight and A selects (for bag and gear slots, A means use or equip).
+
+## Layout
+
+- `js/data.js` holds classes, abilities, items, mobs, spawns, NPCs, and quests. Tune balance here.
+- `js/world.js` holds terrain, vegetation, buildings, collision, and the map image.
+- `js/models.js` holds procedural low-poly character models with jointed limbs, and their animation.
+- `js/audio.js` holds the synthesized sound: effects, positional audio, reverb, ambience, and generative music.
+- `js/sky.js` holds the day/night cycle, weather, sky dome, clouds, rain, lightning, and night lights.
+- `js/post.js` holds the height fog and god-ray pass, plus the color grade.
+- `js/pixtex.js` holds the procedural pixel textures and their triplanar shader injection.
+- `js/fx.js` holds the particle systems (spell trails, impacts, smoke, embers, dust, ambient motes).
+- `js/game.js` holds combat, mob AI, abilities, quests, loot, inventory, and save/load.
+- `js/ui.js` holds the HUD, windows, nameplates, floating combat text, and minimap.
+- `css/style.css` holds the UI skin (panels, frames, bars, buttons). Fonts come from Google Fonts and fall back to system serif and sans fonts offline.
+- `js/icons.js` holds the inline, gradient-shaded SVG icons, so no emoji font is needed.
+- `js/bots.js` holds the simulated players: AI, chat, and reactions.
+- `js/city.js` holds Valcrest's population (citizens, guards, kids, bard, pigeons), its street graph and routing, bells, and fireworks.
+- `js/gamepad.js` holds controller input and menu navigation.
+- `js/main.js` holds the renderer, input, camera, the main loop, and character creation.

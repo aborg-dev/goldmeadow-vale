@@ -1,0 +1,393 @@
+// Bootstrap: renderer, scene, camera, input, main loop, character creation.
+import * as THREE from 'three';
+import { buildWorld, animateWorld, heightAt, setGrassEnabled, world, LAKE, regionAt } from './world.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { initFx, updateFx, setFxScale } from './fx.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
+import { initSky, updateSky, setTimeOfDay, setWeather, timeLabel } from './sky.js';
+import { FogPass, GradeShader } from './post.js';
+import {
+  G, createPlayer, spawnWorldUnits, updateGame, setTarget, startAutoAttack, openLoot, startCollect, useAbility, cycleTarget,
+  interruptCast, saveGame, loadSave, deleteSave, err, objectUsable, dist2d, updateMarkers,
+} from './game.js';
+import * as UI from './ui.js';
+import { CLASSES, ZONE_NAME, CITY } from './data.js';
+import { interactCitizen } from './city.js';
+import { setMuted, muted, sfx, updateAudio, setMusic, musicOn } from './audio.js';
+import { svgIcon } from './icons.js';
+import { onPlayerChat, interactBot } from './bots.js';
+import { initGamepad, pollGamepad, setUsingPad, isUsingPad } from './gamepad.js';
+
+const $ = (id) => document.getElementById(id);
+
+// ---------------- renderer & scene ----------------
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.94;
+$('game').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+G.scene = scene;
+scene.background = new THREE.Color(0x000000);
+
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.3, 900);
+
+const hemi = new THREE.HemisphereLight(0xd4e6ff, 0x5a6a3a, 1.75);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffeccc, 3.1);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+const sc = sun.shadow.camera; sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70; sc.near = 1; sc.far = 320;
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
+sun.shadow.radius = 2.5;
+scene.add(sun); scene.add(sun.target);
+
+buildWorld(scene);
+initFx(scene);
+initSky(scene, renderer, sun, hemi);
+const lowFog = new THREE.Fog(0x9ab0c0, 60, 280);
+
+// ---------------- post-processing ----------------
+const sceneRT = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType });
+sceneRT.depthTexture = new THREE.DepthTexture(innerWidth, innerHeight); sceneRT.depthTexture.type = THREE.UnsignedIntType;
+const composer = new EffectComposer(renderer, sceneRT);
+// clones share the GPU texture of their source, so give the second buffer its own depth texture
+composer.renderTarget2.depthTexture = new THREE.DepthTexture(innerWidth, innerHeight); composer.renderTarget2.depthTexture.type = THREE.UnsignedIntType;
+composer.addPass(new RenderPass(scene, camera));
+const fogPass = new FogPass(camera);
+composer.addPass(fogPass);
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.6, 0.6, 1.0);
+composer.addPass(bloom);
+const grade = new ShaderPass(GradeShader);
+composer.addPass(grade);
+composer.addPass(new OutputPass());
+const fxaa = new ShaderPass(FXAAShader);
+composer.addPass(fxaa);
+let hiQuality = true;
+try { hiQuality = localStorage.getItem('goldmeadow_gfx') !== 'low'; } catch (e) { /* storage blocked */ }
+function applyQuality() {
+  bloom.enabled = grade.enabled = fogPass.enabled = fxaa.enabled = hiQuality;
+  scene.fog = hiQuality ? null : lowFog;
+  setGrassEnabled(hiQuality);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, hiQuality ? 1.5 : 1));
+  sun.shadow.mapSize.set(hiQuality ? 4096 : 1024, hiQuality ? 4096 : 1024);
+  if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+  onResize();
+}
+let skyEnv = null;
+function render(t) {
+  if (hiQuality) { fogPass.update(skyEnv, t); grade.uniforms.uTime.value = t % 10; grade.uniforms.uNight.value = skyEnv.night; composer.render(); }
+  else { lowFog.color.copy(skyEnv.fogColor); lowFog.far = 300 - skyEnv.fogDensity * 6000; renderer.render(scene, camera); }
+}
+
+// ---------------- input ----------------
+const keys = new Set();
+const mouse = { left: false, right: false, downX: 0, downY: 0, moved: 0, lastX: 0, lastY: 0, btn: -1 };
+const cam = { yaw: Math.PI, pitch: 0.32, dist: 13, targetDist: 13 };
+let autorun = false, jumpQueued = false, started = false;
+
+function typing() { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA'); }
+
+addEventListener('keydown', (e) => {
+  if (typing() || !started) return;
+  const k = e.key.toLowerCase();
+  if (k === 'enter' || k === '/') {
+    e.preventDefault(); keys.clear();
+    const ci = $('chatInput'); ci.style.display = 'block'; ci.value = k === '/' ? '/' : ''; ci.focus();
+    return;
+  }
+  if (k === 'tab') { e.preventDefault(); cycleTarget(); return; }
+  if (e.repeat && !'wasdqe '.includes(k)) return;
+  keys.add(k);
+  if (k === ' ') { jumpQueued = true; e.preventDefault(); }
+  if (k >= '1' && k <= '9') {
+    const id = CLASSES[G.player.cls].abilities[+k - 1];
+    if (id) useAbility(id);
+  }
+  if (k === 'w' || k === 's') autorun = false;
+  if (k === 'r' || k === 'numlock') autorun = !autorun;
+  if (k === 'b') UI.toggleWindow('bagWin');
+  if (k === 'c') UI.toggleWindow('charWin');
+  if (k === 'l') UI.toggleWindow('questWin');
+  if (k === 'm') UI.toggleWindow('mapWin');
+  if (k === 'h' || k === 'f1') { e.preventDefault(); UI.toggleWindow('helpWin'); }
+  if (k === 'f') { if (G.target && G.target.kind === 'mob' && !G.target.dead) startAutoAttack(); }
+  if (k === 'escape') escapeAction();
+  if (k === 'n') { setMusic(!musicOn); UI.chat(`Music: ${musicOn ? 'On' : 'Off'}`, 'sys'); }
+  if (k === 'g') { hiQuality = !hiQuality; try { localStorage.setItem('goldmeadow_gfx', hiQuality ? 'high' : 'low'); } catch (e) { /* ignore */ } applyQuality(); UI.chat(`Graphics quality: ${hiQuality ? 'High' : 'Low'}`, 'sys'); }
+});
+addEventListener('keydown', () => setUsingPad(false), true);
+function escapeAction() {
+  if (UI.closeAll()) return;
+  if (G.player.cast) { interruptCast('Cancelled'); return; }
+  setTarget(null);
+}
+addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+addEventListener('blur', () => { keys.clear(); mouse.left = mouse.right = false; });
+
+const canvas = renderer.domElement;
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('mousedown', (e) => {
+  if (!started) return;
+  if (document.activeElement) document.activeElement.blur?.();
+  if (e.button === 0) mouse.left = true;
+  if (e.button === 2) mouse.right = true;
+  mouse.downX = mouse.lastX = e.clientX; mouse.downY = mouse.lastY = e.clientY; mouse.moved = 0; mouse.btn = e.button;
+});
+addEventListener('mousemove', (e) => {
+  if (!started) return;
+  const dx = e.clientX - mouse.lastX, dy = e.clientY - mouse.lastY;
+  mouse.lastX = e.clientX; mouse.lastY = e.clientY;
+  if (mouse.left || mouse.right) {
+    mouse.moved += Math.abs(dx) + Math.abs(dy);
+    if (mouse.moved > 4) {
+      cam.yaw -= dx * 0.006;
+      cam.pitch = Math.max(-0.35, Math.min(1.35, cam.pitch + dy * 0.005));
+      canvas.style.cursor = 'none';
+    }
+  } else hoverPick(e);
+});
+addEventListener('mouseup', (e) => {
+  if (!started) return;
+  const wasClick = mouse.moved <= 4 && e.target === canvas;
+  if (e.button === 0) mouse.left = false;
+  if (e.button === 2) mouse.right = false;
+  if (!mouse.left && !mouse.right) canvas.style.cursor = '';
+  if (wasClick) clickPick(e, e.button);
+});
+canvas.addEventListener('wheel', (e) => { cam.targetDist = Math.max(2.5, Math.min(30, cam.targetDist * (e.deltaY > 0 ? 1.12 : 0.89))); }, { passive: true });
+
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+function pick(e) {
+  ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hits = ray.intersectObjects(G.pickables.filter(h => h.parent && isVisible(h.parent)), false);
+  for (const h of hits) {
+    const u = h.object.userData.unit; if (u && u !== G.player) return { unit: u };
+    const o = h.object.userData.object; if (o) return { object: o };
+  }
+  return null;
+}
+function isVisible(o) { while (o) { if (!o.visible) return false; o = o.parent; } return true; }
+let hoverT = 0;
+function hoverPick(e) {
+  const now = performance.now(); if (now - hoverT < 80) return; hoverT = now;
+  const h = pick(e);
+  let c = '';
+  if (h && h.unit) {
+    const u = h.unit;
+    if (u.kind === 'npc' || u.kind === 'citizen') c = 'help';
+    else if (u.kind === 'mob') c = u.dead ? (u.loot ? 'grab' : '') : 'crosshair';
+  } else if (h && h.object && objectUsable(h.object)) c = 'grab';
+  canvas.style.cursor = c;
+}
+function clickPick(e, button) {
+  const h = pick(e);
+  const p = G.player;
+  if (!h) return;
+  if (h.object) { if (button === 2) startCollect(h.object); return; }
+  const u = h.unit;
+  setTarget(u);
+  if (button !== 2) return;
+  if (u.kind === 'npc') {
+    if (dist2d(p.pos, u.pos) > 6) return err('You are too far away');
+    UI.openNpc(u);
+  } else if (u.kind === 'bot') {
+    interactBot(u);
+  } else if (u.kind === 'citizen') {
+    if (dist2d(p.pos, u.pos) > 7) return err('You are too far away');
+    interactCitizen(u);
+  } else if (u.kind === 'mob') {
+    if (u.dead) { if (u.loot) openLoot(u); }
+    else startAutoAttack();
+  }
+}
+
+/** /time <hour> and /weather clear|cloudy|rain|storm: handy for admiring the sky. */
+function worldCommand(t) {
+  const [cmd, arg] = t.toLowerCase().split(/\s+/);
+  if (cmd === '/time') { const h = parseFloat(arg); if (h >= 0 && h < 24) { setTimeOfDay(h / 24); UI.chat(`Time set to ${timeLabel()}.`, 'sys'); } else UI.chat('Usage: /time <hour 0-23>', 'sys'); return true; }
+  if (cmd === '/weather') {
+    const w = { clear: [0, 0], cloudy: [0.7, 0], rain: [0.95, 0.6], storm: [1, 1] }[arg];
+    if (w) { setWeather(w[0], w[1]); UI.chat(`The weather turns ${arg}.`, 'sys'); } else UI.chat('Usage: /weather clear|cloudy|rain|storm', 'sys');
+    return true;
+  }
+  return false;
+}
+$('chatInput').addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  const ci = $('chatInput');
+  if (e.key === 'Enter') { const t = ci.value; ci.value = ''; ci.style.display = 'none'; ci.blur(); if (t.trim() && !worldCommand(t.trim())) onPlayerChat(t); }
+  else if (e.key === 'Escape') { ci.value = ''; ci.style.display = 'none'; ci.blur(); }
+});
+
+// ---------------- camera ----------------
+const camTarget = new THREE.Vector3();
+function updateCamera(dt, playerTurning, moving, freeLook) {
+  const p = G.player;
+  if (!mouse.left && (moving || playerTurning) && !mouse.right && !freeLook) {
+    let d = p.yaw - cam.yaw; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
+    cam.yaw += d * Math.min(1, dt * (playerTurning ? 12 : 3));
+  }
+  cam.dist += (cam.targetDist - cam.dist) * Math.min(1, dt * 10);
+  camTarget.set(p.pos.x, p.pos.y + 1.9, p.pos.z);
+  const cp = Math.cos(cam.pitch);
+  let x = camTarget.x - Math.sin(cam.yaw) * cp * cam.dist;
+  let z = camTarget.z - Math.cos(cam.yaw) * cp * cam.dist;
+  let y = camTarget.y + Math.sin(cam.pitch) * cam.dist;
+  const gh = heightAt(x, z) + 0.6;
+  if (y < gh) y = gh;
+  camera.position.set(x, y, z);
+  camera.lookAt(camTarget);
+}
+
+// ---------------- character creation ----------------
+let chosenClass = 'warrior';
+function setupCreate() {
+  const save = loadSave();
+  const cards = $('classCards');
+  cards.innerHTML = '';
+  for (const id in CLASSES) {
+    const c = CLASSES[id];
+    const d = document.createElement('div');
+    d.className = 'classCard' + (id === chosenClass ? ' sel' : '');
+    d.innerHTML = `<div class="ccIcon">${svgIcon(id === 'warrior' ? 'swords' : 'staff', c.color, 56)}</div><div class="ccName" style="color:${c.color}">${c.name}</div><div class="ccDesc">${c.desc}</div><div class="ccRes">Resource: ${c.resource === 'rage' ? '<span style="color:#e33">Rage</span>' : '<span style="color:#4af">Mana</span>'}</div>`;
+    d.onclick = () => { chosenClass = id; setupCreate(); };
+    cards.appendChild(d);
+  }
+  const cont = $('continueBox');
+  if (save) {
+    cont.style.display = 'block';
+    $('continueText').textContent = `${save.name} — Level ${save.level} ${CLASSES[save.cls].name}`;
+  } else cont.style.display = 'none';
+}
+$('btnCreate').onclick = () => {
+  let name = $('charName').value.trim().replace(/[^A-Za-z]/g, '');
+  if (name.length < 2) name = chosenClass === 'warrior' ? 'Aldric' : 'Selwyn';
+  name = name[0].toUpperCase() + name.slice(1).toLowerCase();
+  if (loadSave() && !confirm('This will overwrite your existing character. Continue?')) return;
+  deleteSave();
+  startGame({ name, cls: chosenClass }, true);
+};
+$('btnContinue').onclick = () => { const s = loadSave(); if (s) startGame(s, false); };
+setupCreate();
+
+function startGame(save, fresh) {
+  $('createScreen').style.display = 'none';
+  $('hud').style.display = 'block';
+  createPlayer(save);
+  spawnWorldUnits();
+  UI.initUI();
+  updateMarkers();
+  started = true;
+  cam.yaw = G.player.yaw;
+  UI.zoneText(ZONE_NAME, 'Ashford');
+  UI.chat(`Welcome to ${ZONE_NAME}, ${G.player.name}!`, 'sys');
+  UI.chat('Press H for controls. Speak with NPCs marked with a yellow ! to find quests.', 'sys');
+  if (fresh) UI.chat('Marshal Hendry stands near the village well. He looks like he could use some help.', 'quest');
+  sfx('questAccept');
+  saveGame();
+  if (fresh) setTimeout(() => UI.toggleWindow('helpWin', true), 600);
+}
+
+$('btnSound').onclick = () => { setMuted(!muted); $('btnSound').innerHTML = svgIcon(muted ? 'mute' : 'speaker', '#e8d8b0'); };
+
+// ---------------- loop ----------------
+initGamepad({
+  started: () => started,
+  escape: () => escapeAction(),
+  toggleAutorun: () => { autorun = !autorun; },
+  resetCamera: () => { cam.yaw = G.player.yaw; cam.pitch = 0.32; },
+});
+
+let last = performance.now(), saveTimer = 0, previewT = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  let dt = (now - last) / 1000; last = now;
+  if (dt > 0.1) dt = 0.1;
+  const pad = pollGamepad();
+  skyEnv = updateSky(dt, camera, started ? G.player.pos : new THREE.Vector3(0, 0, 0), now / 1000);
+  animateWorld(now / 1000, started ? G.player.pos : camera.position, skyEnv);
+  updateFx(dt, now / 1000, camera.position);
+  if (!started) {
+    previewT += dt * 0.05;
+    camera.position.set(Math.cos(previewT) * 60, 32, Math.sin(previewT) * 60 + 5);
+    camera.lookAt(0, 4, 0);
+    render(now / 1000);
+    return;
+  }
+  const p = G.player;
+  const both = mouse.left && mouse.right;
+  let fwd = 0, strafe = 0, turn = 0;
+  if (keys.has('w') || keys.has('arrowup') || both) fwd += 1;
+  if (keys.has('s') || keys.has('arrowdown')) fwd -= 1;
+  if (keys.has('q')) strafe -= 1;
+  if (keys.has('e')) strafe += 1;
+  const left = keys.has('a') || keys.has('arrowleft'), right = keys.has('d') || keys.has('arrowright');
+  if (mouse.right) { if (left) strafe -= 1; if (right) strafe += 1; }
+  else { if (left) turn += 1; if (right) turn -= 1; }
+  // gamepad: camera-relative movement, the character faces where the camera looks
+  if (pad.lookX || pad.lookY) {
+    cam.yaw -= pad.lookX * dt * 2.8;
+    cam.pitch = Math.max(-0.35, Math.min(1.35, cam.pitch + pad.lookY * dt * 1.7));
+  }
+  if (pad.moving) { fwd = pad.fwd; strafe = pad.strafe; }
+  if (pad.jump) jumpQueued = true;
+  strafe = Math.max(-1, Math.min(1, strafe));
+  if (fwd < 0 || (fwd > 0 && !pad.moving)) autorun = false;
+  const padSteer = pad.moving || (autorun && isUsingPad());
+  const input = { fwd, strafe, turn, jump: jumpQueued || keys.has(' '), steer: mouse.right && mouse.moved > 4 || mouse.right && (fwd || strafe) || padSteer, camYaw: cam.yaw, autorun };
+  jumpQueued = false;
+  if (UI.anyWindowOpen() && document.activeElement && document.activeElement.tagName === 'INPUT') { input.fwd = input.strafe = input.turn = 0; }
+  updateGame(dt, input);
+  updateCamera(dt, turn !== 0, p.moving, !!(pad.lookX || pad.lookY) || padSteer);
+  UI.updateUI(camera, dt);
+  // close NPC window when walking away
+  if (G.npcOpen && dist2d(G.npcOpen.pos, p.pos) > 8) UI.toggleWindow('npcWin', false);
+  saveTimer += dt;
+  if (saveTimer > 10) { saveTimer = 0; saveGame(); }
+  audioEnv(dt);
+  render(now / 1000);
+}
+requestAnimationFrame(frame);
+
+let audioT = 0, fireD = 999, regionName = '';
+function audioEnv(dt) {
+  const p = G.player;
+  audioT -= dt;
+  if (audioT <= 0) { // the expensive lookups only a few times a second
+    audioT = 0.25;
+    fireD = 999;
+    for (const s of world.smokeSources) if (s.fire) fireD = Math.min(fireD, Math.hypot(s.x - p.pos.x, s.z - p.pos.z));
+    regionName = regionAt(p.pos.x, p.pos.z) || '';
+  }
+  updateAudio({
+    started: true, x: p.pos.x, z: p.pos.z, y: p.pos.y, yaw: cam.yaw, inCombat: p.inCombat && !p.dead,
+    waterDist: Math.max(0, Math.hypot(p.pos.x - LAKE.x, p.pos.z - LAKE.z) - LAKE.r), fireDist: fireD, forest: /wood|hollow/i.test(regionName),
+    rain: skyEnv ? skyEnv.rain : 0, night: skyEnv ? skyEnv.night : 0,
+    cityDist: Math.hypot(p.pos.x - CITY.x, p.pos.z - CITY.z), bardDist: G.bard ? Math.hypot(p.pos.x - G.bard.pos.x, p.pos.z - G.bard.pos.z) : 999,
+  });
+}
+function onResize() {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.setSize(innerWidth, innerHeight);
+  const pr = renderer.getPixelRatio();
+  fxaa.material.uniforms.resolution.value.set(1 / (innerWidth * pr), 1 / (innerHeight * pr));
+  setFxScale(innerHeight * renderer.getPixelRatio() / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))));
+}
+addEventListener('resize', onResize);
+applyQuality();
+addEventListener('beforeunload', () => { if (started) saveGame(); });
+window.__G = G; // debugging aid
+window.__post = { composer, fogPass, bloom, grade, fxaa };
