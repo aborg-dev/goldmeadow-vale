@@ -262,7 +262,7 @@ function updateCamera(dt, playerTurning, moving, freeLook) {
   // indoors: the house's upper floor and roof hide, and the camera closes in and looks down into the room
   const indoors = setInside(houseAt(p.pos.x, p.pos.z), p.pos.y);
   cam.inK = (cam.inK || 0) + ((indoors ? 1 : 0) - (cam.inK || 0)) * Math.min(1, dt * 5);
-  const pitch = cam.pitch + (Math.max(cam.pitch, 1.12) - cam.pitch) * cam.inK, wantDist = cam.dist + (Math.max(7.5, Math.min(cam.dist, 10)) - cam.dist) * cam.inK;
+  const pitch = cam.pitch, wantDist = cam.dist; // indoors the camera stays free; the room's walls stop it (cameraBlock)
   const cp = Math.cos(pitch);
   const dirX = -Math.sin(cam.yaw) * cp, dirZ = -Math.cos(cam.yaw) * cp, dirY = Math.sin(pitch);
   // pull the camera in front of walls and hills between it and the player (snap in, ease back out)

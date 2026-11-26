@@ -1009,6 +1009,28 @@ function buildStreets() {
     tri(walk, poly, LIFT.walk, (lx, lz) => WALKCOL[walkTone(lx, lz)]);
     for (const [a, b] of edges) { const r = streetEdgeDist((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); if (r > CURB + 0.3) face(walk, a, b, -0.05, LIFT.walk, 0x6a5a48); }
   });
+  // where a street is too steep for an easy ramp (down to the waterfront), broad stone steps across it
+  let steps = 0;
+  for (const sg of STREET_SEGS) {
+    if (sg.bridge) continue;
+    const L = Math.hypot(sg.bx - sg.ax, sg.bz - sg.az), ux = (sg.bx - sg.ax) / L, uz = (sg.bz - sg.az) / L, ry = Math.atan2(ux, uz);
+    const hAt = (t) => { const [x, z] = cp(sg.ax + ux * t, sg.az + uz * t); return heightAt(x, z); };
+    const steep = (t) => Math.abs(hAt(t + 0.75) - hAt(t - 0.75)) / 1.5 > 0.3;
+    let t0 = null, h0 = 0;
+    for (let t = 0; t <= L; t += 0.2) {
+      if (!steep(t) || harbourSD(sg.ax + ux * t, sg.az + uz * t) < 1) { t0 = null; continue; }
+      const h = hAt(t);
+      if (t0 === null) { t0 = t; h0 = h; continue; }
+      if (Math.abs(h - h0) >= 0.26) {
+        const top = Math.max(h, h0) + 0.08, len = t - t0 + 0.04, mid = (t0 + t) / 2, [x, z] = cp(sg.ax + ux * mid, sg.az + uz * mid);
+        box(x, top - 0.25, z, sg.hw * 2 + 0.4, 0.5, len, 0xb8ae98, ry);
+        const te = h < h0 ? t0 + 0.06 : t - 0.06, [ex, ez] = cp(sg.ax + ux * te, sg.az + uz * te);
+        box(ex, top + 0.005, ez, sg.hw * 2 + 0.42, 0.02, 0.12, 0x8a8274, ry); // the worn nosing at its lower edge
+        t0 = t; h0 = h; steps++;
+      }
+    }
+  }
+  world.streetSteps = steps;
   for (const [m, kind] of [[road, 'cobble'], [curb, 'rock'], [walk, 'herring']]) {
     if (!m.pos.length) continue;
     const geo = new THREE.BufferGeometry();
@@ -1304,6 +1326,23 @@ export function cameraBlock(from, to) {
       }
       if (t0 <= t1 && t0 < best && t0 > 0.02) best = t0;
     }
+  }
+  // inside a building: its own walls keep the camera in the room (it can still rise over them, since
+  // the storeys above are hidden)
+  if (home) {
+    const py = from.y - 1.9;
+    let top = home.wallTop ?? home.top;
+    if (home.levels) for (const l of home.levels) if (l.y > py + 1.2 && l.y < top) top = l.y;
+    let tExit = 1;
+    if (home.r != null) {
+      const ox = from.x - home.x, oz = from.z - home.z, R = home.r - 0.3, a = dx * dx + dz * dz, b = 2 * (ox * dx + oz * dz), c = ox * ox + oz * oz - R * R;
+      if (a > 1e-9) { const disc = b * b - 4 * a * c; if (disc >= 0) tExit = (-b + Math.sqrt(disc)) / (2 * a); }
+    } else {
+      const ox = from.x - home.x, oz = from.z - home.z;
+      const lx0 = ox * home.c - oz * home.s, lz0 = ox * home.s + oz * home.c, ldx = dx * home.c - dz * home.s, ldz = dx * home.s + dz * home.c;
+      for (const [p0, d, h] of [[lx0, ldx, home.hw - 0.3], [lz0, ldz, home.hd - 0.3]]) if (Math.abs(d) > 1e-9) tExit = Math.min(tExit, ((d > 0 ? h : -h) - p0) / d);
+    }
+    if (tExit > 0 && tExit < best && from.y + dy * tExit < top + 0.2) best = Math.max(0.05, tExit - 0.02);
   }
   // terrain: march the segment
   for (let k = 1; k <= 12; k++) {

@@ -109,7 +109,7 @@ export function house(x, z, w, d, h, rot, o = {}) {
   lb(0, -0.04, 0, w - 2 * T, 0.08, d - 2 * T, wealth === 'poor' ? 0x6a5640 : wealth === 'rich' ? 0x9a7a58 : WOOD3);
 
   // ---- ground-floor walls, with a door in the front and windows all round ----
-  const WY0 = 1.05, WY1 = 2.2, WW = wealth === 'rich' ? 1.3 : 1.1, DW = 1.5, DH = 2.45;
+  const WY0 = 1.05, WY1 = 2.2, WW = wealth === 'rich' ? 1.3 : 1.1, DW = 1.6, DH = Math.min(2.9, H1 - 0.3);
   const sides = [
     { ax: -w / 2, az: d / 2 - T / 2, ux: 1, uz: 0, L: w, out: [0, 1] }, // front
     { ax: w / 2, az: -d / 2 + T / 2, ux: -1, uz: 0, L: w, out: [0, -1] }, // back
@@ -227,7 +227,7 @@ export function house(x, z, w, d, h, rot, o = {}) {
     im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); group.add(im);
   }
   group.add(roof); K.scene.add(group);
-  HOUSE_RECS.push({ x: x + K.OFF.x, z: z + K.OFF.z, c: Math.cos(rot), s: Math.sin(rot), hw: w / 2, hd: d / 2, group, type, wealth, y: yF, top: yF + h });
+  HOUSE_RECS.push({ x: x + K.OFF.x, z: z + K.OFF.z, c: Math.cos(rot), s: Math.sin(rot), hw: w / 2, hd: d / 2, group, type, wealth, y: yF, top: yF + h, wallTop: yF + H1 });
   return yF;
 }
 

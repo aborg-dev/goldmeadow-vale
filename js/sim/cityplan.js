@@ -327,9 +327,11 @@ export function streetEdgeDist(lx, lz) {
  */
 export function cityGround(lx, lz) {
   const sd = streetEdgeDist(lx, lz);
-  const w = 1.3 + 6 * smoothstep(7, 1, sd);
-  const tU = smoothstep(w, -w, Math.hypot(lx - UPPER.x, lz - UPPER.z) - UPPER.r);
-  const tM = Math.max(tU, smoothstep(w, -w, Math.hypot(lx - MIDDLE.x, lz - MIDDLE.z) - MIDDLE.r));
+  const w = 1.3 + 11 * smoothstep(9, 1, sd); // where a street crosses, a long easy ramp
+  // where Crownhill's edge stands outside the middle terrace, its step drops both levels at once: twice as long a ramp
+  const dM = Math.hypot(lx - MIDDLE.x, lz - MIDDLE.z) - MIDDLE.r, wU = w * (1 + smoothstep(-w, w, dM));
+  const tU = smoothstep(wU, -wU, Math.hypot(lx - UPPER.x, lz - UPPER.z) - UPPER.r);
+  const tM = Math.max(tU, smoothstep(w, -w, dM));
   let h = LEVEL.low + (LEVEL.mid - LEVEL.low) * tM + (LEVEL.up - LEVEL.mid) * tU;
   const ws = waterSD(lx, lz);
   if (ws < 16) h += (LEVEL.quay - h) * smoothstep(16, 4, ws) * (1 - tM);
