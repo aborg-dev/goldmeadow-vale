@@ -2,6 +2,7 @@
 // Clip ids must match what js/ui.js and js/sim/city.js ask for:
 //   greet:<npc>   <quest>:offer|prog|done   guard:greet   guard:dir:<landmark>   cit:<kind>:<index>:<m|f>
 import { NPCS, QUESTS, LANDMARKS, CITY_LINES, GUARD_GREET, directionsLine } from '../js/sim/data.js';
+import '../js/sim/shops.js'; // adds Valcrest's shopkeepers to NPCS
 
 // voice: Kokoro voice id (bf_/bm_ = British, af_/am_ = American); speed: 1 = normal; pitch: >1 raises it (children)
 export const CAST = {
@@ -29,6 +30,9 @@ export const CAST = {
   bard: { voice: 'am_puck', speed: 1.0 },
 };
 
+// shopkeepers (sim/shops.js) get a voice by gender, varied from shop to shop
+const SHOP_M = ['bm_george', 'bm_lewis', 'am_adam', 'am_eric', 'am_michael', 'bm_daniel', 'am_onyx'], SHOP_F = ['bf_alice', 'bf_emma', 'bf_isabella', 'af_sarah', 'af_nicole', 'bf_lily', 'af_bella'];
+for (const id in NPCS) if (!CAST[id] && NPCS[id].shop) { const n = parseInt(id.slice(4), 10), L = NPCS[id].voice.gender === 'female' ? SHOP_F : SHOP_M; CAST[id] = { voice: L[n % L.length], speed: 0.95 + (n % 4) * 0.03 }; }
 const lines = [];
 const add = (id, text, who, extra = {}) => { if (text && text.trim()) lines.push({ id, text: text.trim(), ...CAST[who], ...extra }); };
 

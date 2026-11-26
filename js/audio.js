@@ -537,7 +537,7 @@ function startAmbience() {
   const cs = ctx.createBufferSource(); cs.buffer = noiseBuf; cs.loop = true;
   const cg = ctx.createGain(); cg.gain.value = 0;
   amb.crowd = { g: cg, f: [] };
-  for (const fq of [450, 900, 1700]) { const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = fq; f.Q.value = 5; cs.connect(f); f.connect(cg); amb.crowd.f.push({ f, base: fq }); }
+  for (const fq of [380, 750, 1250]) { const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = fq; f.Q.value = 7; cs.connect(f); f.connect(cg); amb.crowd.f.push({ f, base: fq }); }
   cg.connect(ambBus); cs.start();
   // rain: two noise layers (hiss + patter)
   const rs = ctx.createBufferSource(); rs.buffer = noiseBuf; rs.loop = true;
@@ -651,7 +651,7 @@ export function updateAudio(env) {
   }
   // city: crowd murmur, distant voices, and the tavern bard
   const cv = env.cityDist < 70 ? Math.min(1, (70 - env.cityDist) / 25) : 0;
-  amb.crowd.g.gain.setTargetAtTime(cv * 0.5, t, 0.5);
+  amb.crowd.g.gain.setTargetAtTime(cv * 0.2 * (1 - 0.6 * (env.indoors || 0)), t, 0.5); // a murmur, not a hiss (and muffled indoors)
   if (cv > 0) for (const c of amb.crowd.f) c.f.frequency.setTargetAtTime(c.base * (0.8 + Math.random() * 0.5), t, 0.08);
   if (cv > 0.3 && t > amb.nextVoice) {
     amb.nextVoice = t + rnd(0.6, 2.5);

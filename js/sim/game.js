@@ -9,7 +9,8 @@ import {
 import { moneyText } from './data.js';
 import { spawnNodes, updateNodes, startGather, finishGather, canGather, finishCraft } from './crafting.js';
 import { spawnCity, updateCity } from './city.js';
-import { heightAt, collide, isWater, WATER_Y, LAKE } from './terrain.js';
+import './shops.js'; // adds the shopkeepers to NPCS
+import { heightAt, surfaceAt, collide, isWater, WATER_Y, LAKE } from './terrain.js';
 import { emit } from './events.js';
 import { spawnBots, updateBots, botDied, botKill, onPlayerLevel, onPlayerDeath } from './bots.js';
 
@@ -1013,7 +1014,7 @@ export function spawnNPCs() {
   for (const id in NPCS) {
     const d = NPCS[id];
     const n = baseUnit({ kind: 'npc', npcId: id, name: d.name, title: d.title, level: 10, def: d, faction: 'friendly', radius: 0.6 });
-    n.pos.set(d.pos[0], heightAt(d.pos[0], d.pos[1]), d.pos[1]); n.yaw = d.rot;
+    n.pos.set(d.pos[0], surfaceAt(d.pos[0], d.pos[1], heightAt(d.pos[0], d.pos[1]) + 2.6), d.pos[1]); n.yaw = d.rot; // on the floor, if indoors
     n.baseYaw = d.rot;
     n.look = { ...d.colors, weapon: d.weapon, scale: d.scale ?? 1 };
     G.npcs.push(n); addUnit(n);
@@ -1162,7 +1163,7 @@ export function updatePlayer(dt, input) {
       const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw), rx = -Math.cos(p.yaw), rz = Math.sin(p.yaw);
       const step = sp * dt;
       const nx = p.pos.x + (fx * mz + rx * mx) * step, nz = p.pos.z + (fz * mz + rz * mx) * step;
-      const h0 = heightAt(p.pos.x, p.pos.z), h1 = heightAt(nx, nz);
+      const h0 = surfaceAt(p.pos.x, p.pos.z, p.pos.y), h1 = surfaceAt(nx, nz, p.pos.y);
       if ((h1 - h0) / step < 1.6 || p.swimming || h1 < h0) { p.pos.x = nx; p.pos.z = nz; }
       speed = sp * (mz < 0 ? -1 : 1);
     }
@@ -1175,7 +1176,7 @@ export function updatePlayer(dt, input) {
   }
 
   // vertical
-  const ground = heightAt(p.pos.x, p.pos.z);
+  const ground = surfaceAt(p.pos.x, p.pos.z, p.pos.y);
   p.swimming = isWater(p.pos.x, p.pos.z) && ground < WATER_Y - 1.4;
   if (p.swimming) {
     const ty = WATER_Y - 1.35;

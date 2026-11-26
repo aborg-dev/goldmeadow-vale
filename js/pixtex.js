@@ -91,6 +91,23 @@ function build() {
     noiseFill(px, w, h, 112, 24);
     for (let i = 0; i < 140; i++) { const x = rnd() * w | 0, y = rnd() * h | 0, v = rnd() < 0.55 ? 160 : 72, l = 1 + rnd() * 3 | 0; for (let k = 0; k < l; k++) { px(x + k, y + k, v); px(x - k, y + k, v - 10); } }
   });
+  // cobblestones: rounded setts in staggered rows, lit from the top-left, with dark mortar between
+  T.cobble = canvasTex([64, 64], (px, get, w, h) => {
+    noiseFill(px, w, h, 52, 10);
+    for (let row = 0; row < 8; row++) {
+      let x = row % 2 ? -4 : 0;
+      while (x < w) {
+        const sw = 6 + (rnd() * 4 | 0), y0 = row * 8, v = 118 + (rnd() - 0.5) * 50;
+        for (let y = 1; y < 7; y++) for (let k = 1; k < sw; k++) {
+          const ex = Math.min(k - 1, sw - 1 - k), ey = Math.min(y - 1, 6 - y);
+          if (ex + ey < 1) continue; // round the corners
+          const lit = (y < 3 ? 14 : y > 5 ? -18 : 0) + (k < 3 ? 8 : k > sw - 3 ? -12 : 0);
+          px(x + k, y0 + y, v + lit + (rnd() - 0.5) * 14);
+        }
+        x += sw;
+      }
+    }
+  });
   // fabric / skin: a subtle weave
   T.fabric = canvasTex([32, 32], (px, get, w, h) => {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px(x, y, 128 + ((x + y) % 2 ? 6 : -6) + (rnd() - 0.5) * 16);
@@ -99,9 +116,9 @@ function build() {
 
 // ---------------- material injection ----------------
 const shared = { tex: null };
-const KIND = { ground: 0, rock: 1, planks: 2, bricks: 3, plaster: 4, shingle: 5, bark: 6, leaves: 7, fabric: 8, atlas: 9 };
-const SCALE = { ground: 0.55, rock: 0.35, planks: 0.5, bricks: 0.42, plaster: 0.4, shingle: 0.6, bark: 0.9, leaves: 0.6, fabric: 1.6, atlas: 0.5 };
-const STRENGTH = { ground: 1.5, rock: 1.4, planks: 1.25, bricks: 1.25, plaster: 0.9, shingle: 1.35, bark: 1.4, leaves: 1.6, fabric: 0.55, atlas: 1.2 };
+const KIND = { ground: 0, rock: 1, planks: 2, bricks: 3, plaster: 4, shingle: 5, bark: 6, leaves: 7, fabric: 8, atlas: 9, cobble: 10 };
+const SCALE = { cobble: 0.42, ground: 0.55, rock: 0.35, planks: 0.5, bricks: 0.42, plaster: 0.4, shingle: 0.6, bark: 0.9, leaves: 0.6, fabric: 1.6, atlas: 0.5 };
+const STRENGTH = { cobble: 1.55, ground: 1.5, rock: 1.4, planks: 1.25, bricks: 1.25, plaster: 0.9, shingle: 1.35, bark: 1.4, leaves: 1.6, fabric: 0.55, atlas: 1.2 };
 
 const GLSL_TRI = `
 vec3 triSample(sampler2D t, vec3 p, vec3 n, float sc) {

@@ -260,9 +260,8 @@ function updateCamera(dt, playerTurning, moving, freeLook) {
   cam.dist += (cam.targetDist - cam.dist) * Math.min(1, dt * 10);
   camTarget.set(p.pos.x, p.pos.y + 1.9, p.pos.z);
   // indoors: the house's upper floor and roof hide, and the camera closes in and looks down into the room
-  const home = houseAt(p.pos.x, p.pos.z);
-  setInside(home);
-  cam.inK = (cam.inK || 0) + ((home ? 1 : 0) - (cam.inK || 0)) * Math.min(1, dt * 5);
+  const indoors = setInside(houseAt(p.pos.x, p.pos.z), p.pos.y);
+  cam.inK = (cam.inK || 0) + ((indoors ? 1 : 0) - (cam.inK || 0)) * Math.min(1, dt * 5);
   const pitch = cam.pitch + (Math.max(cam.pitch, 1.12) - cam.pitch) * cam.inK, wantDist = cam.dist + (Math.max(7.5, Math.min(cam.dist, 10)) - cam.dist) * cam.inK;
   const cp = Math.cos(pitch);
   const dirX = -Math.sin(cam.yaw) * cp, dirZ = -Math.cos(cam.yaw) * cp, dirY = Math.sin(pitch);
@@ -436,7 +435,7 @@ function audioEnv(dt) {
     started: true, x: p.pos.x, z: p.pos.z, y: p.pos.y, yaw: cam.yaw, inCombat: p.inCombat && !p.dead,
     waterDist: Math.max(0, Math.min(Math.hypot(p.pos.x - LAKE.x, p.pos.z - LAKE.z) - LAKE.r, cityWaterSD(p.pos.x, p.pos.z))), fireDist: fireD, forest: /wood|hollow/i.test(regionName),
     rain: skyEnv ? skyEnv.rain : 0, night: skyEnv ? skyEnv.night : 0,
-    cityDist: Math.max(0, Math.hypot(p.pos.x - CITY.x, p.pos.z - CITY.z) - (CITY.r - 60)), bardDist: G.bard ? Math.hypot(p.pos.x - G.bard.pos.x, p.pos.z - G.bard.pos.z) : 999,
+    indoors: cam.inK || 0, cityDist: Math.max(0, Math.hypot(p.pos.x - CITY.x, p.pos.z - CITY.z) - (CITY.r - 60)), bardDist: G.bard ? Math.hypot(p.pos.x - G.bard.pos.x, p.pos.z - G.bard.pos.z) : 999,
   });
 }
 function onResize() {

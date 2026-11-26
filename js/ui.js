@@ -298,7 +298,8 @@ function updatePlates(camera) {
     const maxD = u.kind === 'npc' ? 35 : u.kind === 'citizen' ? (u.role === 'guard' ? 16 : 10) : 45;
     const talking = pl.bubble && performance.now() < pl.bubbleUntil;
     if (pl.bubble) pl.bubble.style.display = talking ? 'block' : 'none';
-    const near = settings.nameplates ? d < maxD : G.npcOpen === u;
+    // someone on another floor of the same building (below you, or hidden above) gets no nameplate
+    const near = (settings.nameplates ? d < maxD : G.npcOpen === u) && Math.abs(u.pos.y - G.player.pos.y) < 3.5;
     const show = u.mesh && u.mesh.visible && (near || talking || G.target === u) && !((u.kind === 'mob' || u.kind === 'bot') && u.dead && G.target !== u) && (u.kind !== 'player' || talking);
     let sp = show ? project(u.pos, u.model.height + 0.55 + (u.kind === 'npc' && u.marker && u.marker.visible ? 1.3 : 0), camera) : null;
     if (!sp) { if (pl.el.style.display !== 'none') pl.el.style.display = 'none'; continue; }

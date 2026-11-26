@@ -204,8 +204,8 @@ export function addBox(cx, cz, w, d) {
  * frame as js/world.js: local x runs along (cos r, -sin r), local z along (sin r, cos r)).
  */
 const obbGrid = new Map();
-export function addOBB(cx, cz, hw, hd, rot) {
-  const o = { cx, cz, hw, hd, c: Math.cos(rot), s: Math.sin(rot) }, R = Math.hypot(hw, hd) + 2;
+export function addOBB(cx, cz, hw, hd, rot, y0 = null, y1 = null) {
+  const o = { cx, cz, hw, hd, c: Math.cos(rot), s: Math.sin(rot), y0, y1 }, R = Math.hypot(hw, hd) + 2;
   for (let i = Math.floor((cx - R) / BCELL); i <= Math.floor((cx + R) / BCELL); i++) for (let j = Math.floor((cz - R) / BCELL); j <= Math.floor((cz + R) / BCELL); j++) {
     const k = i + ',' + j; if (!obbGrid.has(k)) obbGrid.set(k, []); obbGrid.get(k).push(o);
   }
@@ -213,6 +213,8 @@ export function addOBB(cx, cz, hw, hd, rot) {
 function collideOBB(p, r) {
   const list = obbGrid.get(Math.floor(p.x / BCELL) + ',' + Math.floor(p.z / BCELL)); if (!list) return;
   for (const o of list) {
+    // a collider limited to a height band (a railing upstairs, the underside of a stair) only stops feet inside the band
+    if (o.y0 != null && p.y != null && (p.y < o.y0 || p.y > o.y1)) continue;
     const dx = p.x - o.cx, dz = p.z - o.cz, lx = dx * o.c - dz * o.s, lz = dx * o.s + dz * o.c;
     if (Math.abs(lx) > o.hw + r || Math.abs(lz) > o.hd + r) continue;
     const qx = Math.max(-o.hw, Math.min(o.hw, lx)), qz = Math.max(-o.hd, Math.min(o.hd, lz));
@@ -224,6 +226,43 @@ function collideOBB(p, r) {
     }
     p.x += px * o.c + pz * o.s; p.z += -px * o.s + pz * o.c;
   }
+}
+
+// ---------- floors above the ground: upper storeys, stairs and ramps inside buildings ----------
+// Each is a rotated rectangle (with an optional slope along its local x, for a ramp) or a disc, at its
+// own height. Several can stack at one spot; surfaceAt() picks the one under your feet.
+const floorGrid = new Map();
+const FCELL = 8;
+function addFloorShape(f, R) {
+  for (let i = Math.floor((f.cx - R) / FCELL); i <= Math.floor((f.cx + R) / FCELL); i++) for (let j = Math.floor((f.cz - R) / FCELL); j <= Math.floor((f.cz + R) / FCELL); j++) {
+    const k = i + ',' + j; if (!floorGrid.has(k)) floorGrid.set(k, []); floorGrid.get(k).push(f);
+  }
+}
+/** A flat (k = 0) or sloped floor: rectangle centred (cx, cz), half-sizes hw x hd, rotated rot; height y + k * localX. */
+export function addFloor(cx, cz, hw, hd, rot, y, k = 0) { addFloorShape({ cx, cz, hw, hd, c: Math.cos(rot), s: Math.sin(rot), y, k }, Math.hypot(hw, hd)); }
+/** A round floor of radius r at height y. */
+export function addFloorDisc(cx, cz, r, y) { addFloorShape({ cx, cz, r, y }, r); }
+const STEP_UP = 0.75;
+/**
+ * The surface under someone at (x, y, z): the ground, or the highest floor no more than a step above
+ * their feet (so you can walk under an upper storey, and climb a stair a step at a time).
+ */
+export function surfaceAt(x, z, y) {
+  let h = heightAt(x, z);
+  if (y == null) return h;
+  const list = floorGrid.get(Math.floor(x / FCELL) + ',' + Math.floor(z / FCELL)); if (!list) return h;
+  for (const f of list) {
+    const dx = x - f.cx, dz = z - f.cz;
+    let fy;
+    if (f.r != null) { if (dx * dx + dz * dz > f.r * f.r) continue; fy = f.y; }
+    else {
+      const lx = dx * f.c - dz * f.s, lz = dx * f.s + dz * f.c;
+      if (Math.abs(lx) > f.hw || Math.abs(lz) > f.hd) continue;
+      fy = f.y + f.k * lx;
+    }
+    if (fy <= y + STEP_UP && fy > h) h = fy;
+  }
+  return h;
 }
 
 /** Boxes near a point (for quick overlap tests). */

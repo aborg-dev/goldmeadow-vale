@@ -72,7 +72,11 @@ streets and about a hundred houses. Every house can be walked into (the roof and
 while you're inside), and they follow the city's fortunes: stone manors with gardens on Crownhill, merchants'
 shops and workshops on the middle terrace and along the main streets, and cramped timber homes in Lowtown and
 by the water. Each townsperson has a home: by day they work or walk the streets, some spend the evening at the
-Copper Kettle, and at night everyone goes home and the windows light up. Its districts are:
+Copper Kettle, and at night everyone goes home and the windows light up. About twenty of the houses are shops,
+each with a shopkeeper behind the counter: bakers, grocers, butchers, a fishmonger by the harbour, a vintner, an
+apothecary, tailors, cobblers, chandlers and a Lowtown pawnbroker. The Regent's Keep and the Spire of Stars can be
+climbed floor by floor, from the Keep's great hall to its battlements and up the Spire's spiral stair to the
+observatory. Its districts are:
 
 - the Crown Plaza, with its fountain and market stalls
 - the Cathedral of the Dawn
@@ -187,6 +191,7 @@ The simulation (`js/sim/`):
 - `bots.js` holds the simulated players: AI, chat, and reactions.
 - `crafting.js` holds the professions: herb and ore nodes, gathering, skill-ups, trainers, and crafting.
 - `cityplan.js` generates Valcrest's plan from a fixed seed: walls, bay, terraces, blocks, streets, piers, slipways, the bridge, and the houses (with the wealth of each part of town).
+- `shops.js` puts a shopkeeper in every shop house, with wares to suit the shop.
 - `city.js` holds Valcrest's population (citizens, guards, kids, bard), their homes and daily round, and routing along the streets.
 - `events.js` is how the simulation reports what happens.
 
@@ -196,6 +201,7 @@ The browser client (`js/`):
 - `view.js` gives units and objects their models, animates them, draws spell effects, and turns simulation events into sounds and UI.
 - `view-city.js` holds Valcrest's decoration: the statue, pigeons, fountain spray, bells, and fireworks.
 - `world.js` builds the terrain mesh, vegetation, buildings, and the map image, and registers their collision shapes.
+- `halls.js` builds the buildings with several floors you can climb (the Keep and the Spire).
 - `houses.js` builds enterable houses: walls with real openings, glazed windows, furniture to suit the owner, and an upper storey and roof that hide while you're inside.
 - `models.js` holds procedural low-poly character models with jointed limbs, and their animation.
 - `ui.js` holds the HUD, windows, nameplates, floating combat text, and minimap.

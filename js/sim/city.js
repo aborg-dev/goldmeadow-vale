@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { CITY, cp, cd, DISTRICTS, LANDMARKS, CITY_LINES as LINES, GUARD_GREET } from './data.js';
 import { STREETS, wallSD, HOUSES } from './cityplan.js';
-import { heightAt } from './terrain.js';
+import { heightAt, surfaceAt } from './terrain.js';
 import { G, addUnit, dist2d, turnTo } from './game.js';
 import { emit } from './events.js';
 
@@ -240,7 +240,7 @@ function updatePerson(c, dt, near) {
       else if (c.role === 'guard' && Math.random() < 0.25) c.wait = rand(2, 5);
     }
   }
-  c.pos.y = heightAt(c.pos.x, c.pos.z);
+  c.pos.y = surfaceAt(c.pos.x, c.pos.z, c.pos.y); // house floors too
   c.moveSpeed = c.speed;
   c.sat = c.sitting && !c.speed;
   if (near) {

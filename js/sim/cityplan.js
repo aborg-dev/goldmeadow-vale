@@ -434,7 +434,7 @@ function genHouses() {
     const ox = -nx, oz = -nz, sp = [cx + ox * (d / 2 + 0.45 + hwe), cz + oz * (d / 2 + 0.45 + hwe)];
     const seg = STREET_SEGS.slice().sort((a, b) => segDist(sp[0], sp[1], a.ax, a.az, a.bx, a.bz) - segDist(sp[0], sp[1], b.ax, b.az, b.bx, b.bz))[0];
     out.push({
-      id: out.length, x: cx, z: cz, w, d, h, rot, wealth, type,
+      id: out.length, x: cx, z: cz, w, d, h, rot, wealth, type, face: [ox, oz],
       door: [cx + ox * (d / 2 + 1.1), cz + oz * (d / 2 + 1.1)], entry: [cx + ox * (d / 2 - 1.4), cz + oz * (d / 2 - 1.4)], centre: [cx, cz],
       spots: [[cx + Math.cos(rot) * w * 0.15, cz - Math.sin(rot) * w * 0.15], [cx - Math.cos(rot) * w * 0.15, cz + Math.sin(rot) * w * 0.15]],
       street: { x: sp[0], z: sp[1], a: seg && seg.a, b: seg && seg.b },
@@ -491,6 +491,9 @@ function genHouses() {
       }
     }
   }
+  // Lowtown has its corner shops too: a few homes on the busier streets sell from the front room
+  let n = 0;
+  for (const h of out) if (h.wealth === 'poor' && h.type === 'home' && h.id % 6 === 2 && n < 6) { h.type = 'shop'; n++; }
   return out;
 }
 /** Valcrest's houses (city-local): position, size, rotation, wealth, type, door and street. */

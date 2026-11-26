@@ -9,9 +9,11 @@ import {
 } from './sim/cityplan.js';
 import {
   X0, Z0, SIZE_X, SIZE_Z, CX, CZ, NX, NZ, ROW, STEP, heights, LAKE, QUARRY, WATER_Y, WILDS, hash, fbm, smooth, dist, inField, FIELDS, ROADS, isWater, boxes, boxesNear, roadDist,
-  heightAt as groundAt, groundHeight, cityWaterSD, addBox as tAddBox, addCircle as tAddCircle, addOBB as tAddOBB, collide,
+  heightAt as groundAt, groundHeight, cityWaterSD, addBox as tAddBox, addCircle as tAddCircle, addOBB as tAddOBB, addFloor as tAddFloor, addFloorDisc as tAddFloorDisc, collide,
 } from './sim/terrain.js';
 import { initHouses, house, houseAt, setInside, HOUSE_RECS } from './houses.js';
+import { buildKeep, buildSpire } from './halls.js';
+import './sim/shops.js'; // marks the shop houses with their kind (and adds the shopkeepers)
 export { houseAt, setInside, HOUSE_RECS };
 import * as FX from './fx.js';
 import { texturize } from './pixtex.js';
@@ -47,7 +49,9 @@ const OFF = { x: 0, z: 0 };
 const heightAt = (x, z) => groundAt(x + OFF.x, z + OFF.z);
 const addBox = (x, z, w, d) => tAddBox(x + OFF.x, z + OFF.z, w, d);
 const addCircle = (x, z, r) => tAddCircle(x + OFF.x, z + OFF.z, r);
-const addOBB = (x, z, hw, hd, rot) => tAddOBB(x + OFF.x, z + OFF.z, hw, hd, rot);
+const addOBB = (x, z, hw, hd, rot, y0, y1) => tAddOBB(x + OFF.x, z + OFF.z, hw, hd, rot, y0, y1);
+const addFloor = (x, z, hw, hd, rot, y, k) => tAddFloor(x + OFF.x, z + OFF.z, hw, hd, rot, y, k);
+const addFloorDisc = (x, z, r, y) => tAddFloorDisc(x + OFF.x, z + OFF.z, r, y);
 function withZone(zone, fn) {
   const [dx, dz] = ZONES[zone];
   const n = { b: BOXLIST.length, e: EMISSIVE.length, gl: GLASS.length, s: STATIC.length, sm: smokeSources.length, l: lightSpots.length };
@@ -169,6 +173,7 @@ function glow(x, y, z, sx, sy, sz, color, ry = 0) { EMISSIVE.push([x, y, z, sx, 
 const GLASS = [];
 function glass(x, y, z, sx, sy, sz, ry = 0) { GLASS.push([x, y, z, sx, sy, sz, ry]); }
 const BOXGEO = new THREE.BoxGeometry(1, 1, 1);
+const GLASS_MAT = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.1, 0.12, 0.16) });
 let boxMat = null;
 
 // ---------- builders ----------
@@ -780,10 +785,7 @@ function buildCity() {
   }
   // ---- Spire of Stars (west) ----
   {
-    const [tx, tz] = cd('spire', -40, 0), y = heightAt(tx, tz);
-    roundTower(tx, tz, 6, 30, 0x2a2a6a, { color: 0x9a94b0, roofH: 12, y });
-    for (let k = 1; k <= 3; k++) for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 + k; glow(tx + Math.cos(a) * 6.02, y + k * 7, tz + Math.sin(a) * 6.02, 0.5, 1.4, 0.5, 0xb89aff); }
-    box(tx + 6, y + 1.6, tz, 0.4, 3.2, 2.2, 0x2a1a3a); glow(tx + 6.1, y + 3.4, tz, 0.1, 0.4, 1.8, 0xb89aff);
+    const [tx, tz] = cd('spire', -40, 0), y = buildSpire(tx, tz) - 0.3;
     for (let i = 0; i < 5; i++) {
       const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.8, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color([0x9a7aff, 0x6ab0ff, 0xff8ad8][i % 3]).multiplyScalar(2.2) }));
       c.position.set(tx, y + 36, tz); scene.add(c);
@@ -794,19 +796,9 @@ function buildCity() {
   }
   // ---- Regent's Keep (north, on the hill) ----
   {
-    const [kx, kz] = cd('keep', 0, -42), y = heightAt(kx, kz);
-    box(kx, y + 7, kz, 20, 16, 14, STONE); addBox(kx, kz, 20, 14);
-    box(kx, y + 15.3, kz, 20.8, 0.7, 14.8, STONE_D);
-    crenellate(kx - 10, kz + 7.2, kx + 10, kz + 7.2, y + 16.1, 10); crenellate(kx - 10, kz - 7.2, kx + 10, kz - 7.2, y + 16.1, 10);
-    crenellate(kx - 10.2, kz - 7, kx - 10.2, kz + 7, y + 16.1, 7); crenellate(kx + 10.2, kz - 7, kx + 10.2, kz + 7, y + 16.1, 7);
-    box(kx, y + 14, kz - 1, 8, 22, 8, 0xc0b8a6);   // great tower
-    crenellate(kx - 4, kz + 3.1, kx + 4, kz + 3.1, y + 25.5, 4); crenellate(kx - 4, kz - 5.1, kx + 4, kz - 5.1, y + 25.5, 4);
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(5.2, 8, 4), lambert(SLATE, { flatShading: true })); roof.position.set(kx, y + 29.5, kz - 1); roof.rotation.y = Math.PI / 4; roof.castShadow = true; scene.add(roof);
-    for (const [dx, dz] of [[-10, -7], [10, -7], [-10, 7], [10, 7]]) roundTower(kx + dx, kz + dz, 3, 20, SLATE, { y });
-    box(kx, y + 2.6, kz + 7.1, 3.6, 5.2, 0.3, 0x3a2414);   // doors
-    glow(kx, y + 5.6, kz + 7.15, 3, 0.6, 0.1, 0xffe0a0);
-    for (let i = -1; i <= 1; i++) glow(kx + i * 6, y + 10, kz + 7.05, 1.2, 2.2, 0.1, 0xffd27a);
-    for (const s of [-1, 1]) banner(kx + s * 4.5, y + 13.5, kz + 7.2, 0, 2.2, 7);
+    const [kx, kz] = cd('keep', 0, -42), y = buildKeep(kx, kz) - 0.3;
+    for (const [dx, dz] of [[-10.6, -7.6], [10.6, -7.6], [-10.6, 7.6], [10.6, 7.6]]) roundTower(kx + dx, kz + dz, 2.6, 21, SLATE, { y });
+    for (const s of [-1, 1]) banner(kx + s * 4.5, y + 5.2, kz + 7.2, 0, 2.2, 4);
     for (const s of [-1, 1]) brazier(kx + s * 4.5, kz + 10.5);
     // steps down the hill
     for (let k = 0; k < 8; k++) { const [sx, sz] = cd('keep', 0, -27 + k); box(sx, heightAt(sx, sz) - 0.05, sz, 8, 0.5, 1.1, 0xcac2b0); }
@@ -970,7 +962,40 @@ function buildStreets() {
   for (let r = 30; r > 2; r -= 4) disc(px, pz, r, r % 8 === 2 ? 0xb8ac94 : 0xa89c86, 40, 0.07 + (30 - r) * 0.001);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals();
-  const mat = texturize(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 'rock');
+  const mat = texturize(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 'cobble');
+  const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true; scene.add(mesh);
+}
+
+// ---------------- the roads between places: worn cobbles, wider on the great west road ----------------
+function buildRoads() {
+  const pos = [], col = [], c = new THREE.Color();
+  const vtx = (x, z) => [x, heightAt(x, z) + 0.1, z];
+  const tri = (a, b, d, hex) => {
+    const ny = (b[2] - a[2]) * (d[0] - a[0]) - (b[0] - a[0]) * (d[2] - a[2]);
+    if (ny < 0) [b, d] = [d, b];
+    for (const v of [a, b, d]) { pos.push(...v); c.setHex(hex).multiplyScalar(0.85 + hash(Math.floor(v[0] * 0.5), Math.floor(v[2] * 0.5)) * 0.3); col.push(c.r, c.g, c.b); }
+  };
+  const inCity = (x, z) => wallSD(x - CITY.x, z - CITY.z) < 2;
+  ROADS.forEach((r, ri) => {
+    const hw = r.length > 6 ? 2.3 : ri < 3 ? 2.0 : 1.6, hex = r.length > 6 ? 0x9a8e78 : 0x8e8068;
+    for (let i = 0; i < r.length - 1; i++) {
+      const [ax, az] = r[i], [bx, bz] = r[i + 1], L = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / L, uz = (bz - az) / L, nx = -uz, nz = ux, n = Math.max(1, Math.ceil(L / 2));
+      for (let k = 0; k < n; k++) {
+        const t0 = k / n * L, t1 = (k + 1) / n * L, mx = ax + ux * (t0 + t1) / 2, mz = az + uz * (t0 + t1) / 2;
+        if (isWater(mx, mz) || inCity(mx, mz)) continue;
+        // the edges wander a little, so it reads as an old road rather than a ribbon
+        const wob = (t) => hw * (0.9 + 0.2 * hash(Math.floor((ax + ux * t) * 0.4) + ri, Math.floor((az + uz * t) * 0.4)));
+        const p = (t, s) => vtx(ax + ux * t + nx * s * wob(t), az + uz * t + nz * s * wob(t));
+        const A = p(t0, -1), B = p(t0, 1), D = p(t1, -1), E = p(t1, 1);
+        tri(A, D, B, hex); tri(B, D, E, hex);
+      }
+      // a round patch at each bend, so corners don't gape
+      if (i > 0 && !isWater(ax, az) && !inCity(ax, az)) { const ctr = vtx(ax, az); for (let s = 0; s < 10; s++) { const a0 = s / 10 * Math.PI * 2, a1 = (s + 1) / 10 * Math.PI * 2; tri(ctr, vtx(ax + Math.cos(a1) * hw, az + Math.sin(a1) * hw), vtx(ax + Math.cos(a0) * hw, az + Math.sin(a0) * hw), hex); } }
+    }
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals();
+  const mat = texturize(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 'cobble');
   const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true; scene.add(mesh);
 }
 
@@ -1107,8 +1132,8 @@ function buildBlocks() {
   const rects = [];
   for (const h of HOUSES) {
     const [x, z] = cp(h.x, h.z);
-    const sign = h.type === 'shop' ? [0xc87a3a, 0x8a5ac8, 0x9aa4b0, 0x3a8a5a][h.id % 4] : h.type === 'workshop' && h.id % 2 ? 0x6a6a6a : undefined;
-    house(x, z, h.w, h.d, h.h, h.rot, { wealth: h.wealth, type: h.type, seed: h.id * 7919 + 13, sign, smoke: rnd() < (h.wealth === 'poor' ? 0.35 : 0.2) });
+    const sign = h.type === 'shop' ? h.sign : h.type === 'workshop' && h.id % 2 ? 0x6a6a6a : undefined;
+    house(x, z, h.w, h.d, h.h, h.rot, { wealth: h.wealth, type: h.type, shop: h.shop, seed: h.id * 7919 + 13, sign, smoke: rnd() < (h.wealth === 'poor' ? 0.35 : 0.2) });
     rects.push(rectCorners(h.x, h.z, h.w, h.d, h.rot));
     // the rich keep a garden behind the house: a hedge and a tree or two
     if (h.wealth === 'rich') {
@@ -1199,8 +1224,9 @@ function buildOccluders() {
   // the houses (their walls are thin, and their upper storeys are separate meshes): one box each,
   // ignored while the player is inside that house
   for (const r of HOUSE_RECS) {
-    const c = Math.abs(r.c), s = Math.abs(r.s), shrink = (c > 0.2 && s > 0.2) ? 0.75 : 1;
-    const hx = (r.hw * c + r.hd * s) * shrink, hz = (r.hw * s + r.hd * c) * shrink;
+    let hx, hz;
+    if (r.r != null) hx = hz = r.r * 0.8;
+    else { const c = Math.abs(r.c), s = Math.abs(r.s), shrink = (c > 0.2 && s > 0.2) ? 0.75 : 1; hx = (r.hw * c + r.hd * s) * shrink; hz = (r.hw * s + r.hd * c) * shrink; }
     const a = { x0: r.x - hx, x1: r.x + hx, y0: r.y, y1: r.top, z0: r.z - hz, z1: r.z + hz, house: r };
     for (let i = Math.floor(a.x0 / OCC_CELL); i <= Math.floor(a.x1 / OCC_CELL); i++) for (let j = Math.floor(a.z0 / OCC_CELL); j <= Math.floor(a.z1 / OCC_CELL); j++) {
       const k = i + ',' + j; if (!occGrid.has(k)) occGrid.set(k, []); occGrid.get(k).push(a);
@@ -1357,7 +1383,7 @@ export function buildWorld(sc, { headless = false } = {}) {
   scene = sc;
   boxMat = texturize(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'atlas', 'local');
   initHouses({
-    box, glow, glass, addOBB, addCircle, heightAt, frame, staticMesh, boxGeo: BOXGEO, boxMat, OFF,
+    box, glow, glass, addOBB, addFloor, addFloorDisc, addCircle, heightAt, frame, staticMesh, boxGeo: BOXGEO, boxMat, glassMat: GLASS_MAT, OFF,
     smoke: smokeSources, lights: lightSpots, footprints: FOOTPRINTS, get scene() { return scene; },
   });
   // terrain
@@ -1405,6 +1431,7 @@ export function buildWorld(sc, { headless = false } = {}) {
   withZone('quarry', buildQuarry);
   withZone('hideout', buildHideout);
   buildCity();
+  buildRoads();
   buildWilds();
   signpost(-7, -19);
   for (const [x, z] of [[66, 2], [-66, -2], [-604, -46], [-868, 146], [-784, -116], [10, 66], [-108, 66], [-12, -66], [-752, 126]]) signpost(x, z); // forks in the roads
@@ -1434,7 +1461,7 @@ export function buildWorld(sc, { headless = false } = {}) {
   }
   world.emissive = emMat;
   // window panes, which glow only at night
-  const glassMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.1, 0.12, 0.16) });
+  const glassMat = GLASS_MAT;
   for (const part of tiled(GLASS)) {
     const gm = new THREE.InstancedMesh(BOXGEO, glassMat, part.length);
     part.forEach((b, i) => { _e.set(0, b[6], 0); _q.setFromEuler(_e); _p.set(b[0], b[1], b[2]); _s.set(b[3], b[4], b[5]); _m.compose(_p, _q, _s); gm.setMatrixAt(i, _m); });
