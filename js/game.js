@@ -989,21 +989,56 @@ function questDoneNotify(qid) {
 // ======================================================================
 // NPCs & world objects
 // ======================================================================
-function makeMarkerTexture(ch, color) {
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const x = c.getContext('2d');
-  x.font = 'bold 54px Georgia'; x.textAlign = 'center'; x.textBaseline = 'middle';
-  x.lineWidth = 6; x.strokeStyle = '#000'; x.strokeText(ch, 32, 34);
-  x.fillStyle = color; x.fillText(ch, 32, 34);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
-}
-const MARKERS = {};
-function markerMat(kind) {
-  if (!MARKERS[kind]) {
-    const map = { avail: ['!', '#ffd200'], done: ['?', '#ffd200'], prog: ['?', '#aaaaaa'], low: ['!', '#888888'] }[kind];
-    MARKERS[kind] = new THREE.SpriteMaterial({ map: makeMarkerTexture(map[0], map[1]), depthTest: true });
+// Quest markers: solid extruded "!" and "?" glyphs with a dark outline, spinning slowly above the NPC.
+const MARKER_GEO = {};
+function glyphGeometry(ch) {
+  if (MARKER_GEO[ch]) return MARKER_GEO[ch];
+  const shapes = [];
+  if (ch === '!') {
+    const stem = new THREE.Shape();
+    stem.moveTo(-0.15, 0.95); stem.lineTo(0.15, 0.95); stem.lineTo(0.075, 0.28); stem.lineTo(-0.075, 0.28); stem.closePath();
+    shapes.push(stem);
+  } else {
+    // the hook: a thick arc from the left, over the top, down to the middle
+    const cy = 0.66, R = 0.3, r = 0.15, a0 = Math.PI * 1.08, a1 = -Math.PI / 2;
+    const hook = new THREE.Shape();
+    hook.moveTo(Math.cos(a0) * R, cy + Math.sin(a0) * R);
+    hook.absarc(0, cy, R, a0, a1, true);
+    hook.lineTo(Math.cos(a1) * r, cy + Math.sin(a1) * r);
+    hook.absarc(0, cy, r, a1, a0, false);
+    hook.closePath();
+    const stem = new THREE.Shape();
+    stem.moveTo(-0.075, 0.42); stem.lineTo(0.075, 0.42); stem.lineTo(0.075, 0.27); stem.lineTo(-0.075, 0.27); stem.closePath();
+    shapes.push(hook, stem);
   }
-  return MARKERS[kind];
+  const dot = new THREE.Shape(); dot.absarc(0, 0.1, 0.1, 0, Math.PI * 2, false); shapes.push(dot);
+  const g = new THREE.ExtrudeGeometry(shapes, { depth: 0.24, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.035, bevelSegments: 2, curveSegments: 14 });
+  g.translate(0, -0.45, -0.12); g.computeVertexNormals();
+  return (MARKER_GEO[ch] = g);
+}
+const MARKER_MAT = {
+  gold: new THREE.MeshLambertMaterial({ color: 0xffd23a, emissive: 0xc88a00, emissiveIntensity: 1.25 }),
+  grey: new THREE.MeshLambertMaterial({ color: 0xa8a8a8, emissive: 0x3a3a3a }),
+  outline: new THREE.MeshBasicMaterial({ color: 0x1a1206, side: THREE.BackSide }),
+};
+const MARKER_KIND = { avail: ['!', 'gold'], done: ['?', 'gold'], prog: ['?', 'grey'], low: ['!', 'grey'] };
+function makeMarker() {
+  const g = new THREE.Group();
+  g.userData.glyphs = {};
+  for (const ch of ['!', '?']) {
+    const sub = new THREE.Group();
+    const body = new THREE.Mesh(glyphGeometry(ch), MARKER_MAT.gold);
+    const line = new THREE.Mesh(glyphGeometry(ch), MARKER_MAT.outline); line.scale.setScalar(1.1);
+    sub.add(line, body); sub.userData.body = body;
+    g.add(sub); g.userData.glyphs[ch] = sub;
+  }
+  g.scale.setScalar(1.15);
+  return g;
+}
+function setMarker(m, kind) {
+  const [ch, mat] = MARKER_KIND[kind];
+  for (const c in m.userData.glyphs) m.userData.glyphs[c].visible = c === ch;
+  m.userData.glyphs[ch].userData.body.material = MARKER_MAT[mat];
 }
 
 export function spawnNPCs() {
@@ -1013,8 +1048,9 @@ export function spawnNPCs() {
     n.pos.set(d.pos[0], heightAt(d.pos[0], d.pos[1]), d.pos[1]); n.yaw = d.rot;
     n.baseYaw = d.rot;
     attachModel(n, makeHumanoid({ ...d.colors, weapon: d.weapon, scale: d.scale ?? 1 }));
-    const spr = new THREE.Sprite(markerMat('avail')); spr.scale.set(1.3, 1.3, 1.3); spr.position.y = n.model.height + 0.9;
-    n.mesh.add(spr); n.marker = spr;
+    const mk = makeMarker();
+    mk.scale.multiplyScalar(1 / n.mesh.scale.x); // same size above small NPCs (Pip) as above everyone else
+    n.mesh.add(mk); n.marker = mk;
     G.npcs.push(n); G.units.push(n);
     UI.createNameplate(n);
   }
@@ -1044,7 +1080,7 @@ export function updateMarkers() {
     }
     n.marker.visible = !!kind;
     n.questMarker = kind;
-    if (kind) n.marker.material = markerMat(kind);
+    if (kind) setMarker(n.marker, kind);
   }
 }
 
@@ -1055,7 +1091,11 @@ function updateNPC(n, dt) {
   n.yaw = turnTo(n.yaw, target, dt * 4);
   n.mesh.rotation.y = n.yaw;
   animateModel(n.model, dt, { speed: 0, attack: -1 }, G.t);
-  if (n.marker.visible) n.marker.position.y = n.model.height + 0.9 + Math.sin(G.t * 2.5) * 0.1;
+  if (n.marker.visible) {
+    const s = n.mesh.scale.x;
+    n.marker.position.y = (n.model.height + 1.0 + Math.sin(G.t * 2.5) * 0.1) / s;
+    n.marker.rotation.y = G.t * 1.5 - n.mesh.rotation.y; // spin in world space, independent of where the NPC faces
+  }
 }
 
 export function spawnObjects() {
