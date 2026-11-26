@@ -3,7 +3,7 @@
 A small single-player browser RPG in the style of classic MMO starter zones. You get one
 zone with a walled capital city, two classes, 24 quests, levels 1–10, and two elite bosses.
 
-## Run
+## Run locally
 
 ES modules don't load over `file://`, so serve the folder over HTTP:
 
@@ -12,8 +12,21 @@ npm start              # python3 serve.py 8000 (no-cache static server)
 # then open http://localhost:8000
 ```
 
-Three.js is vendored in `node_modules/` (run `npm install` if it's missing). Nothing else is needed.
+Three.js comes in the repo under `vendor/three/` (only the files the game uses), so nothing needs to be installed.
+To upgrade it, run `npm install three@<version>` and then `npm run vendor`.
 Progress saves automatically to `localStorage`.
+
+## Deploy to GitHub Pages
+
+The repo includes a workflow (`.github/workflows/pages.yml`) that publishes the game on every push to `main`.
+
+1. Create a GitHub repo, add it as a remote, and push: `git remote add origin <url>`, then `git push -u origin main`.
+2. In the repo go to **Settings → Pages → Build and deployment**, and set **Source** to **GitHub Actions**.
+3. The workflow runs on the next push. You can also re-run it from the **Actions** tab. The game is then live at
+   `https://<user>.github.io/<repo>/`.
+
+All paths are relative, so the game works under the `/<repo>/` subpath. Saves are kept per browser and site, so progress
+from `localhost` doesn't carry over to the hosted version. Controllers work too, since Pages is served over HTTPS.
 
 ## Controls
 
@@ -132,4 +145,5 @@ When a window is open, the D-pad moves a highlight and A selects (for bag and ge
 - `js/crafting.js` holds the professions: herb and ore nodes, gathering, skill-ups, trainers, and crafting.
 - `js/city.js` holds Valcrest's population (citizens, guards, kids, bard, pigeons), its street graph and routing, bells, and fireworks.
 - `js/gamepad.js` holds controller input and menu navigation.
+- `vendor/three/` holds the vendored three.js build and post-processing add-ons (`tools/vendor-three.mjs` refreshes it).
 - `js/main.js` holds the renderer, input, camera, the main loop, and character creation.

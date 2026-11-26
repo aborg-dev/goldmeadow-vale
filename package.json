@@ -1,10 +1,10 @@
 {
   "name": "goldmeadow-vale",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "A small browser RPG in the style of classic MMO starter zones.",
   "scripts": {
-    "start": "python3 serve.py 8000"
+    "start": "python3 serve.py 8000",
+    "vendor": "node tools/vendor-three.mjs"
   },
   "keywords": [],
   "type": "module",
