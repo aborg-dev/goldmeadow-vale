@@ -9,8 +9,8 @@ import { world } from './world.js';
 import { sfx } from './audio.js';
 import { svgIcon, shade } from './icons.js';
 import { timeLabel } from './sky.js';
-import { speak, stopVoice, isSpeaking, replayLast, voiceOn } from './voice.js';
-import { PROFESSIONS, RECIPES, TRAINERS, PROF_RANKS } from './data.js';
+import { say, stopVoice, isSpeaking, replayLast, voiceOn } from './voice.js';
+import { PROFESSIONS, RECIPES, TRAINERS, PROF_RANKS, directionsLine } from './data.js';
 import { knownRecipes, craftableCount, craftProblem, startCraft, difficulty, DIFF_COLOR, trainOptions, train, profOf, canGather } from './crafting.js';
 export function iconSpec(spec, fallbackColor = '#ddd') { const [g, c] = String(spec || 'question').split(':'); return svgIcon(g, c || fallbackColor); }
 
@@ -607,12 +607,15 @@ let spokenKey = null, greeted = false;
 const GUARD_VOICE = { gender: 'male', pitch: 0.85, rate: 1.0 };
 export function voiceOf(u) { return (u.def && u.def.voice) || u.voice || (u.role === 'guard' ? { ...GUARD_VOICE, id: 'guard' } : { gender: 'male' }); }
 function noVoices() { chat('No speech voices are available in this browser, so quest givers stay silent. On Linux, install speech-dispatcher; most Windows, macOS and Chrome setups have voices built in.', 'sys'); }
-/** Read a line aloud in the NPC's voice, once per distinct dialogue page. */
-export function talk(u, key, text) {
+/**
+ * Read a line aloud in the NPC's voice, once per distinct dialogue page. `clip` is the id of the
+ * pre-recorded line (see tools/voice-lines.mjs); without one, browser speech reads `text`.
+ */
+export function talk(u, key, text, clip = key) {
   if (key && key === spokenKey) return;
   if (key && key.startsWith('greet:') && greeted) return; // don't greet again after a quest conversation
   spokenKey = key; greeted = true;
-  speak(text, { id: u.npcId || u.name, ...voiceOf(u) }, { onMissing: noVoices });
+  say(clip, text, { id: u.npcId || u.name, ...voiceOf(u) }, { onMissing: noVoices });
 }
 
 export function openNpc(n) {
@@ -632,7 +635,7 @@ function renderNpc() {
   if (npcView === 'main') {
     const list = npcQuests(n.npcId);
     let h = `<div class="qtext">${esc(n.def.greet)}</div>`;
-    talk(n, 'greet:' + n.name, n.def.greet);
+    talk(n, 'greet:' + n.name, n.def.greet, n.def.guard ? 'guard:greet' : 'greet:' + n.npcId);
     if (list.length) {
       h += '<h4>Quests</h4>';
       for (const { qid, st } of list) {
@@ -657,11 +660,11 @@ function renderNpc() {
     el.querySelectorAll('[data-dir]').forEach(o => o.onclick = () => {
       const L = LANDMARKS[o.dataset.dir];
       G.waypoint = { x: L.pos[0], z: L.pos[1], name: L.name };
-      chat(`[${n.name}] says: ${L.name}? That's ${L.desc}. I've marked it on your map.`, 'say');
+      chat(`[${n.name}] says: ${directionsLine(L)}`, 'say');
 
       bubble(n, `${L.name}? That way, ${L.desc}.`);
       sfx('questObj'); toggleWindow('npcWin', false);
-      talk(n, null, `${L.name}? That's ${L.desc}. I've marked it on your map.`); // after closing, which stops speech
+      talk(n, null, directionsLine(L), 'guard:dir:' + o.dataset.dir); // after closing, which stops speech
     });
     el.querySelectorAll('[data-train]').forEach(o => o.onclick = () => { train(o.dataset.train, +o.dataset.rank); renderNpc(); });
     el.querySelectorAll('.npcOpt:not([data-dir]):not([data-train])').forEach(o => o.onclick = () => {

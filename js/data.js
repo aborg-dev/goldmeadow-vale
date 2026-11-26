@@ -503,3 +503,18 @@ export const TRADE_DROPS = {
   thug: [['linen_scrap', 0.55, 1, 2]], cutpurse: [['linen_scrap', 0.55, 1, 2]], enforcer: [['linen_scrap', 0.6, 1, 3]], vex: [['linen_scrap', 1, 3, 5]], fennic: [['linen_scrap', 1, 2, 4]],
   goblin: [['linen_scrap', 0.35, 1, 1], ['rough_stone', 0.4, 1, 2]], geomancer: [['linen_scrap', 0.45, 1, 2]], grizzik: [['linen_scrap', 1, 2, 4]],
 };
+
+// ---------------- city small talk (spoken by citizens, guards, kids and the bard) ----------------
+export const GUARD_GREET = 'Need directions? I know every street in Valcrest.';
+export const CITY_LINES = {
+  any: ['Lovely day for it.', 'Did you hear? The Regent is raising taxes again.', 'Mind your purse near the market.', 'My cousin swears she saw a goblin on the north road.',
+    'They say the Archmage blew the roof off the Spire last spring.', 'Fresh bread at the Copper Kettle, best in the city.', 'Ashford folk always look so windswept.',
+    'The bells are early today.', 'Watch your step, the cobbles are slick by the fountain.', 'Have you seen a ginger cat? Little Pip has been crying all morning.'],
+  trader: ['Apples! Crisp red apples!', 'Silks from the south, finest weave!', 'Fresh loaves, still warm!', 'Spices, herbs, cures for what ails you!', 'Two for a copper, today only!'],
+  noble: ['Hmph. Commoners, everywhere.', 'The Regent\'s ball is next week, you know.', 'Do mind my boots.'],
+  guard: ['Move along.', 'Keep the peace, citizen.', 'All quiet on the south wall.', 'Lost? Ask any of the Watch for directions.', 'Stay out of the Undercroft unless you like rats.'],
+  kid: ['Tag! You\'re it!', 'Can\'t catch me!', 'Ha ha!', 'No fair!'],
+  bard: ['♪ Oh the Vale is green and the ale is brown... ♪', '♪ ...and the Redmask fled from the Ashford town! ♪', 'Requests? I know four songs.'],
+};
+/** What a guard says when asked about a landmark (also used to pre-record the line). */
+export const directionsLine = (L) => `${L.name}? That's ${L.desc}. I've marked it on your map.`;

@@ -1,7 +1,7 @@
 // Valcrest's population: citizens on errands, patrolling guards, children at play, a bard, pigeons,
 // plus the street graph that citizens and bots use to find their way around the walls.
 import * as THREE from 'three';
-import { CITY, cp, LANDMARKS } from './data.js';
+import { CITY, cp, LANDMARKS, CITY_LINES as LINES, GUARD_GREET } from './data.js';
 import { heightAt } from './world.js';
 import { makeHumanoid, animateModel } from './models.js';
 import { G, attachModel, dist2d, turnTo } from './game.js';
@@ -79,16 +79,6 @@ const PANTS = [0x3a2a1a, 0x2a2a3a, 0x4a3a2a, 0x3a3a3a, 0x5a4a3a];
 const SKIN = [0xf0c8a0, 0xe0b08a, 0xc8946c, 0xb07a55, 0x8a5a3a];
 const HAIR = [0x2a1a0a, 0x5a3a1e, 0xd8c89a, 0x8a3a1a, 0x111111, 0x999999, 0xb06a2a, 0xdddddd];
 
-const LINES = {
-  any: ['Lovely day for it.', 'Did you hear? The Regent is raising taxes again.', 'Mind your purse near the market.', 'My cousin swears she saw a goblin on the north road.',
-    'They say the Archmage blew the roof off the Spire last spring.', 'Fresh bread at the Copper Kettle, best in the city.', 'Ashford folk always look so windswept.',
-    'The bells are early today.', 'Watch your step, the cobbles are slick by the fountain.', 'Have you seen a ginger cat? Little Pip has been crying all morning.'],
-  trader: ['Apples! Crisp red apples!', 'Silks from the south, finest weave!', 'Fresh loaves, still warm!', 'Spices, herbs, cures for what ails you!', 'Two for a copper, today only!'],
-  noble: ['Hmph. Commoners, everywhere.', 'The Regent\'s ball is next week, you know.', 'Do mind my boots.'],
-  guard: ['Move along.', 'Keep the peace, citizen.', 'All quiet on the south wall.', 'Lost? Ask any of the Watch for directions.', 'Stay out of the Undercroft unless you like rats.'],
-  kid: ['Tag! You\'re it!', 'Can\'t catch me!', 'Ha ha!', 'No fair!'],
-  bard: ['♪ Oh the Vale is green and the ale is brown... ♪', '♪ ...and the Redmask fled from the Ashford town! ♪', 'Requests? I know four songs.'],
-};
 
 let citizens = [], pigeons = [], bellAt = 0, initialized = false;
 
@@ -111,7 +101,7 @@ function addPerson(kind, at, o = {}) {
   const c = {
     voice: { gender: vg, pitch: 0.85 + Math.random() * 0.3, rate: 0.92 + Math.random() * 0.2 },
     kind: 'citizen', role: kind, sub, name, title, level: kind === 'guard' ? 30 : 1, dead: false, auras: [], hp: 1, maxHp: 1, radius: 0.5,
-    pos: new THREE.Vector3(), yaw: rand(0, 6.28), def: kind === 'guard' ? { guard: true, greet: 'Need directions? I know every street in Valcrest.' } : { greet: pick(LINES[sub] || LINES.any) },
+    pos: new THREE.Vector3(), yaw: rand(0, 6.28), def: kind === 'guard' ? { guard: true, greet: GUARD_GREET } : { greet: pick(LINES[sub] || LINES.any) },
     node: o.node || null, prevNode: null, goal: null, wait: rand(0, 4), speed: 0, sayAt: 0, loop: o.loop || null, loopI: 0, home: o.home, anchor: o.anchor,
   };
   c.pos.set(at.x, heightAt(at.x, at.z), at.z);
@@ -170,9 +160,10 @@ function say(c, text) {
 export function interactCitizen(c) {
   if (c.role === 'guard') { UI.openNpc(c); return; }
   c.talkUntil = G.t + 6; c.yaw = Math.atan2(G.player.pos.x - c.pos.x, G.player.pos.z - c.pos.z);
-  const line = pick(LINES[c.sub] || LINES.any);
+  const list = LINES[c.sub] ? c.sub : 'any', i = Math.floor(Math.random() * LINES[list].length), line = LINES[list][i];
   say(c, line);
-  UI.talk(c, null, line);
+  const g = c.role === 'guard' || c.role === 'bard' ? 'm' : c.role === 'kid' ? 'f' : (c.voice.gender === 'female' ? 'f' : 'm');
+  UI.talk(c, null, line, `cit:${list}:${i}:${g}`);
 }
 export function landmarkList() { return Object.entries(LANDMARKS).map(([id, l]) => ({ id, ...l })); }
 

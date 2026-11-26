@@ -73,14 +73,21 @@ to any guard (right-click) for directions, which marks the destination on your m
 
 ## Voices
 
-Quest givers read their greeting and quest text aloud when you talk to them, each in their own voice. Guards
-speak their directions, and citizens speak their small talk. Music and ambience dip while someone is talking.
+Every spoken line comes pre-recorded with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), an open neural
+text-to-speech model, rendered offline into small Opus clips under `audio/voice/` (about 2.6 MB for all 144 lines).
 
-- **Controls:** the speaker icon in the dialog title replays or stops a line, **V** turns voices on or off, and the
-  mute button silences them too.
-- **Where the voices come from:** the browser's built-in speech synthesis. Windows, macOS, Android, and Chrome ship
-  with voices. On Linux, Firefox and Chromium need `speech-dispatcher` installed (with `espeak-ng` or another
-  synthesizer). Without any voices the game stays silent and says so once in chat.
+- **Who speaks:** quest givers read their greeting and quest text, guards give directions, and citizens, kids, and
+  the bard speak their small talk. Each character has their own voice (the cast is in `tools/voice-lines.mjs`).
+- **Loading:** clips load only when a line is first spoken. Music and ambience dip while someone talks.
+- **Controls:** the speaker icon in a dialog replays or stops the line, **V** turns voices on or off, and mute
+  silences them.
+- **Fallback:** a line without a recording, or whose text changed since it was recorded, falls back to the browser's
+  speech synthesis.
+
+**Re-recording after editing dialogue:** run `npm run voices`. It needs `uv` and `ffmpeg`, plus the model files in
+`tools/.tts/` (`kokoro-v1.0.onnx` and `voices-v1.0.bin` from the
+[kokoro-onnx releases](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0)). Only new or
+changed lines are rendered, and the whole set takes under a minute on a desktop CPU.
 
 ## Professions
 
@@ -151,7 +158,8 @@ When a window is open, the D-pad moves a highlight and A selects (for bag and ge
 - `js/data.js` holds classes, abilities, items, mobs, spawns, NPCs, and quests. Tune balance here.
 - `js/world.js` holds terrain, vegetation, buildings, collision, and the map image.
 - `js/models.js` holds procedural low-poly character models with jointed limbs, and their animation.
-- `js/voice.js` holds spoken dialogue: quest givers, guards, and citizens read their lines through the browser's speech synthesis.
+- `js/voice.js` holds spoken dialogue: it plays the pre-recorded clips from `audio/voice/` and falls back to browser speech.
+- `tools/voice-lines.mjs` and `tools/gen-voices.py` collect every spoken line and render them with Kokoro TTS.
 - `js/audio.js` holds the synthesized sound: effects, positional audio, reverb, ambience, and generative music.
 - `js/sky.js` holds the day/night cycle, weather, sky dome, clouds, rain, lightning, and night lights.
 - `js/post.js` holds the height fog and god-ray pass, plus the color grade.

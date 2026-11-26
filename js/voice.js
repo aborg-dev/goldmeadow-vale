@@ -58,7 +58,6 @@ function clean(text) {
  * Interrupts whatever is being said.
  */
 export function speak(text, profile = {}, opts = {}) {
-  lastLine = { text, profile };
   if (!synth || !voiceOn || muted) return false;
   if (!voices.length) loadVoices();
   if (!voices.length) {
@@ -83,9 +82,39 @@ export function speak(text, profile = {}, opts = {}) {
   return true;
 }
 export function stopVoice() {
+  token++;
+  if (clip) { clip.pause(); clip.removeAttribute('src'); clip = null; duck(false); }
   if (!synth) return;
   if (current) { current = null; duck(false); }
   if (synth.speaking || synth.pending) synth.cancel();
 }
-export function isSpeaking() { return !!current; }
-export function replayLast() { if (lastLine) speak(lastLine.text, lastLine.profile); }
+export function isSpeaking() { return !!current || !!(clip && !clip.paused && !clip.ended); }
+export function replayLast() { if (lastLine) say(lastLine.id, lastLine.text, lastLine.profile, lastLine.opts); }
+
+// ---------------- pre-recorded neural voice clips (tools/gen-voices.py) ----------------
+// The manifest maps a clip id to its file and the exact text it was rendered from. Clips stream on
+// first use; a line with no clip, or whose text changed since it was rendered, uses browser speech.
+const VOICE_DIR = 'audio/voice/';
+let manifest = null, manifestReq = null, clip = null, token = 0;
+const norm = (t) => String(t).replace(/♪/g, '').replace(/\s+/g, ' ').trim();
+function loadManifest() {
+  if (!manifestReq) manifestReq = fetch(VOICE_DIR + 'manifest.json').then(r => (r.ok ? r.json() : {})).catch(() => ({})).then(m => (manifest = m));
+  return manifestReq;
+}
+/** Speak a line: the pre-recorded clip when there is one, otherwise browser speech. */
+export async function say(id, text, profile = {}, opts = {}) {
+  lastLine = { id, text, profile, opts };
+  if (!voiceOn || muted) return;
+  stopVoice();
+  const my = token;
+  const m = manifest || await loadManifest();
+  if (my !== token) return; // something else started talking (or the dialog closed) while we waited
+  const entry = id && m[id];
+  if (!entry || norm(entry.t) !== norm(text)) { speak(text, profile, opts); return; }
+  const a = new Audio(VOICE_DIR + entry.f);
+  a.preload = 'auto';
+  clip = a;
+  a.onplaying = () => duck(true);
+  a.onended = a.onerror = () => { if (clip === a) { clip = null; duck(false); } };
+  a.play().catch(() => { if (clip === a) { clip = null; speak(text, profile, opts); } });
+}

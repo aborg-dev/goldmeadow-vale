@@ -4,7 +4,8 @@
   "description": "A small browser RPG in the style of classic MMO starter zones.",
   "scripts": {
     "start": "python3 serve.py 8000",
-    "vendor": "node tools/vendor-three.mjs"
+    "vendor": "node tools/vendor-three.mjs",
+    "voices": "node tools/voice-lines.mjs | uv run tools/gen-voices.py"
   },
   "keywords": [],
   "type": "module",
