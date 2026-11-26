@@ -165,5 +165,6 @@ When a window is open, the D-pad moves a highlight and A selects (for bag and ge
 - `js/crafting.js` holds the professions: herb and ore nodes, gathering, skill-ups, trainers, and crafting.
 - `js/city.js` holds Valcrest's population (citizens, guards, kids, bard, pigeons), its street graph and routing, bells, and fireworks.
 - `js/gamepad.js` holds controller input and menu navigation.
+- `tools/model-viewer.html` is a dev page that shows every character model in every pose. Open `http://localhost:8000/tools/model-viewer.html?model=mage&view=side` to check animations and weapon grips. It isn't deployed.
 - `vendor/three/` holds the vendored three.js build and post-processing add-ons (`tools/vendor-three.mjs` refreshes it).
 - `js/main.js` holds the renderer, input, camera, the main loop, and character creation.

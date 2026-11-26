@@ -28,6 +28,11 @@ function bounce(x) {
   return n * (x -= 2.625 / d) * x + 0.984375;
 }
 
+// Hand-held weapons. Each is built in "grip space": the fist is at the origin and the forearm runs
+// along -y, so the weapon must be held ACROSS that axis, never along it (or it pokes through the arm).
+//  - Blades/hafts point forward-and-down at rest; an attack swings them up over the shoulder and down.
+//  - A staff stands upright beside the caster, gripped a little below its middle.
+const GRIP_BLADE = -1.15, GRIP_STAFF = 1.05;
 function makeWeapon(type) {
   const w = new THREE.Group();
   if (type === 'sword') {
@@ -36,33 +41,36 @@ function makeWeapon(type) {
     w.add(bx(0.44, 0.07, 0.11, 0xb08a3a, 0, -0.16, 0));
     w.add(bx(0.07, 0.26, 0.07, 0x4a2a1a, 0, 0.02, 0));
     w.add(bx(0.11, 0.11, 0.11, 0xb08a3a, 0, 0.17, 0));
-    w.rotation.x = Math.PI / 2;
+    w.rotation.x = GRIP_BLADE;
   } else if (type === 'staff') {
-    const s = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 2.2, 6), M(0x6a4a2a)); s.castShadow = true;
+    const s = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 2.2, 6), M(0x6a4a2a)); s.castShadow = true; s.position.y = 0.25;
     w.add(s);
-    for (const a of [0, 2.1, 4.2]) { const p = bx(0.04, 0.32, 0.04, 0x8a6a3a, Math.cos(a) * 0.09, 1.05, Math.sin(a) * 0.09); p.rotation.z = Math.cos(a) * 0.4; p.rotation.x = -Math.sin(a) * 0.4; w.add(p); }
+    for (const a of [0, 2.1, 4.2]) { const p = bx(0.04, 0.32, 0.04, 0x8a6a3a, Math.cos(a) * 0.09, 1.3, Math.sin(a) * 0.09); p.rotation.z = Math.cos(a) * 0.4; p.rotation.x = -Math.sin(a) * 0.4; w.add(p); }
     const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.13, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(0x9ad0ff).multiplyScalar(2.2) }));
-    orb.position.y = 1.2; w.add(orb); w.userData.orb = orb;
+    orb.position.y = 1.45; w.add(orb); w.userData.orb = orb;
     const halo = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24, 1), new THREE.MeshBasicMaterial({ color: 0x9ad0ff, transparent: true, opacity: 0.25, depthWrite: false }));
     orb.add(halo);
-    w.position.y = 0.2;
+    w.rotation.x = GRIP_STAFF;
   } else if (type === 'club') {
     const s = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.05, 1.0, 6), M(0x5a3a1a)); s.position.y = -0.45; s.castShadow = true; w.add(s);
     for (let i = 0; i < 3; i++) w.add(bx(0.05, 0.05, 0.12, 0x888888, Math.cos(i * 2) * 0.11, -0.7 - i * 0.08, Math.sin(i * 2) * 0.11));
-    w.rotation.x = Math.PI / 2;
+    w.rotation.x = GRIP_BLADE;
   } else if (type === 'dagger') {
     w.add(bx(0.07, 0.55, 0.03, 0xc8d0d6, 0, -0.38, 0, { emissive: 0x111418 })); w.add(bx(0.24, 0.05, 0.08, 0x333333, 0, -0.1, 0));
-    w.rotation.x = Math.PI / 2;
+    w.add(bx(0.06, 0.16, 0.06, 0x3a2a1a, 0, 0.03, 0));
+    w.rotation.x = GRIP_BLADE;
   } else if (type === 'pick') {
-    w.add(bx(0.06, 1.0, 0.06, 0x6a4a2a, 0, -0.35, 0)); w.add(bx(0.75, 0.08, 0.08, 0x777777, 0, -0.82, 0));
+    // head lies in the swing plane (along z), points on both sides of the haft
+    w.add(bx(0.06, 1.0, 0.06, 0x6a4a2a, 0, -0.35, 0)); w.add(bx(0.08, 0.08, 0.75, 0x777777, 0, -0.82, 0));
     w.add(bx(0.12, 0.12, 0.12, 0x555555, 0, -0.82, 0));
-    w.rotation.x = Math.PI / 2;
+    w.rotation.x = GRIP_BLADE;
   } else if (type === 'axe') {
-    w.add(bx(0.08, 1.3, 0.08, 0x5a3a1a, 0, -0.5, 0)); w.add(bx(0.06, 0.55, 0.6, 0x8a7a6a, 0, -1.0, 0.25)); w.add(bx(0.07, 0.6, 0.06, 0xc8c8c8, 0, -1.0, 0.56));
-    w.rotation.x = Math.PI / 2;
+    // the cutting edge faces -z, which is the direction of the downward chop
+    w.add(bx(0.08, 1.3, 0.08, 0x5a3a1a, 0, -0.5, 0)); w.add(bx(0.06, 0.55, 0.6, 0x8a7a6a, 0, -1.0, -0.25)); w.add(bx(0.07, 0.6, 0.06, 0xc8c8c8, 0, -1.0, -0.56));
+    w.rotation.x = GRIP_BLADE;
   } else if (type === 'hammer') {
-    w.add(bx(0.07, 0.8, 0.07, 0x5a3a1a, 0, -0.3, 0)); w.add(bx(0.4, 0.22, 0.22, 0x555555, 0, -0.72, 0));
-    w.rotation.x = Math.PI / 2;
+    w.add(bx(0.07, 0.8, 0.07, 0x5a3a1a, 0, -0.3, 0)); w.add(bx(0.22, 0.22, 0.4, 0x555555, 0, -0.72, 0));
+    w.rotation.x = GRIP_BLADE;
   }
   return w;
 }
@@ -349,16 +357,24 @@ function animHumanoid(m, dt, st, t, sp) {
   if (st.swim) { aLx = -0.4 + s * 0.8; aRx = -0.4 - s * 0.8; aLz = -0.6; aRz = 0.6; eL = eR = -0.4; torsoX = 0.5; headX = -0.5; }
   if (st.cast) {
     const w = Math.sin(t * 7), w2 = Math.cos(t * 6);
-    aLx = -1.25 + w * 0.08; aRx = -1.25 + w2 * 0.08; aLz = 0.35; aRz = -0.35; eL = -0.55 + w2 * 0.1; eR = -0.55 + w * 0.1;
+    if (m.caster) {
+      // staff held upright in front, the free hand reaches out and channels
+      aRx = -0.85 + w2 * 0.05; eR = -0.35; aRz = 0.12;
+      aLx = -1.35 + w * 0.08; eL = -0.45 + w2 * 0.1; aLz = 0.25;
+    } else {
+      aLx = -1.25 + w * 0.08; aRx = -1.25 + w2 * 0.08; aLz = 0.35; aRz = -0.35; eL = -0.55 + w2 * 0.1; eR = -0.55 + w * 0.1;
+    }
     torsoX = -0.06; headX = 0.05;
   }
   if (st.attack >= 0) {
     // wind-up, strike, recover
     const p = st.attack;
     const up = ease(p / 0.3), down = ease((p - 0.3) / 0.25), rec = ease((p - 0.6) / 0.4);
-    const raised = -2.7, struck = 0.25;
-    if (p < 0.3) { aRx = lerp(aRx, raised, up); eR = lerp(eR, -1.0, up); torsoY = lerp(torsoY, -0.45, up); torsoX = lerp(torsoX, -0.08, up); }
-    else if (p < 0.6) { aRx = lerp(raised, struck, down); eR = lerp(-1.0, -0.15, down); torsoY = lerp(-0.45, 0.4, down); torsoX = lerp(-0.08, 0.25, down); aLx = lerp(aLx, 0.4, down); }
+    // blades are raised over the shoulder and chopped down; a staff is drawn back upright and its head swung forward
+    const raised = m.caster ? -1.3 : -2.7, struck = m.caster ? 0.4 : 0.25;
+    const bend = m.caster ? -0.5 : -1.0;
+    if (p < 0.3) { aRx = lerp(aRx, raised, up); eR = lerp(eR, bend, up); torsoY = lerp(torsoY, -0.45, up); torsoX = lerp(torsoX, -0.08, up); }
+    else if (p < 0.6) { aRx = lerp(raised, struck, down); eR = lerp(bend, -0.15, down); torsoY = lerp(-0.45, 0.4, down); torsoX = lerp(-0.08, 0.25, down); aLx = lerp(aLx, 0.4, down); }
     else { aRx = lerp(struck, aRx, rec); eR = lerp(-0.15, eR, rec); torsoY = lerp(0.4, torsoY, rec); torsoX = lerp(0.25, torsoX, rec); }
     aRz = 0.15;
     if (p > 0.3 && p < 0.65) by -= 0.06 * Math.sin((p - 0.3) / 0.35 * Math.PI);

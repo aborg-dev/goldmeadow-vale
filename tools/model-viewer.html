@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Model viewer (dev)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #6a7a8a; overflow: hidden; font: 12px system-ui, sans-serif; }
+  #labels div { position: absolute; color: #fff; text-shadow: 0 1px 2px #000; transform: translateX(-50%); white-space: nowrap; }
+  #ctl { position: fixed; top: 8px; left: 8px; color: #fff; background: rgba(0,0,0,.5); padding: 6px 10px; border-radius: 6px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "../vendor/three/three.module.min.js", "three/addons/": "../vendor/three/addons/" } }
+</script>
+</head>
+<body>
+<div id="ctl">Dev tool: every model in every pose. ?model=human|mage|goblin|wolf|boar|rat|crab &amp; ?view=front|side|back</div>
+<div id="labels"></div>
+<script type="module">
+// Lays out each character model in a row of poses so animation and attachment bugs are easy to spot.
+import * as THREE from 'three';
+import { makeHumanoid, makeModelFor, animateModel } from '../js/models.js';
+import { MOBS } from '../js/data.js';
+
+const q = new URLSearchParams(location.search);
+const view = q.get('view') || 'front';
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight); renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x6a7a8a);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445533, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(5, 10, 8); scene.add(sun);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshLambertMaterial({ color: 0x5a7a3a })); ground.rotation.x = -Math.PI / 2; scene.add(ground);
+
+const ROWS = {
+  warrior: () => makeHumanoid({ shirt: 0x7a8c99, pants: 0x4b4033, weapon: 'sword', hair: 0x5a3a1e, shoulders: 0x9a9a9a }),
+  mage: () => makeHumanoid({ shirt: 0x4a3f8a, robe: 0x4a3f8a, pants: 0x2a2a3a, weapon: 'staff', hat: 0x553388, hair: 0xd8c89a }),
+  caped: () => makeHumanoid({ shirt: 0x2a4f8a, pants: 0x333333, helm: 0x9a9a9a, cape: 0x2a4f8a, weapon: 'axe' }),
+  goblin: () => makeModelFor(MOBS.geomancer),
+  thug: () => makeModelFor(MOBS.thug),
+  wolf: () => makeModelFor(MOBS.wolf),
+  boar: () => makeModelFor(MOBS.boar),
+  rat: () => makeModelFor(MOBS.rat),
+  crab: () => makeModelFor(MOBS.crawler),
+};
+const POSES = [
+  ['idle', { speed: 0, attack: -1 }], ['walk', { speed: 3, attack: -1 }], ['run', { speed: 7, attack: -1 }],
+  ['attack .25', { speed: 0, attack: 0.25 }], ['attack .45', { speed: 0, attack: 0.45 }], ['attack .58', { speed: 0, attack: 0.58 }], ['cast', { speed: 0, attack: -1, cast: true }],
+  ['jump', { speed: 0, attack: -1, air: true }], ['sit', { speed: 0, attack: -1, sit: true }], ['dead', { dead: true }],
+];
+const rows = (q.get('model') ? q.get('model').split(',') : Object.keys(ROWS));
+const labels = document.getElementById('labels'), items = [];
+rows.forEach((r, ri) => POSES.forEach(([name, st], pi) => {
+  const m = ROWS[r]();
+  m.group.position.set((pi - (POSES.length - 1) / 2) * 3.4, 0, -ri * 6);
+  m.group.rotation.y = view === 'side' ? Math.PI / 2 : view === 'back' ? Math.PI : 0;
+  scene.add(m.group);
+  // run the animation long enough to settle into the pose (walk/run use a fixed phase)
+  for (let i = 0; i < 90; i++) animateModel(m, 1 / 60, st, i / 60);
+  if (st.speed) { m.phase = Math.PI * 0.5; animateModel(m, 1 / 60, st, 1.5); }
+  items.push({ m, label: `${r} · ${name}` });
+}));
+const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 500);
+const depth = (rows.length - 1) * 6;
+camera.position.set(0, 3 + depth * 0.5, 34 + depth * 0.6); camera.lookAt(0, 1.2, -depth / 2);
+renderer.render(scene, camera);
+for (const it of items) {
+  const p = it.m.group.position.clone(); p.y = -0.2; p.project(camera);
+  const d = document.createElement('div'); d.textContent = it.label;
+  d.style.left = ((p.x * 0.5 + 0.5) * innerWidth) + 'px'; d.style.top = ((-p.y * 0.5 + 0.5) * innerHeight) + 'px';
+  labels.appendChild(d);
+}
+window.__ready = true;
+</script>
+</body>
+</html>
