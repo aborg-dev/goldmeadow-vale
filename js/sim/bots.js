@@ -174,7 +174,7 @@ function stepToward(b, gx, gz, dt, sp, stop) {
   b.pos.x += Math.sin(ang) * s; b.pos.z += Math.cos(ang) * s;
   collide(b.pos, b.radius);
   b.yaw = turnTo(b.yaw, ang, dt * 8);
-  b.speed = sp;
+  b.speed = s / Math.max(dt, 1e-4); // what it actually covers, so the legs match the ground
   if (G.t > b.stuckCheck) {
     if (dist2d(b.pos, b.lastPos) < 1.2) { b.detourUntil = G.t + rand(1, 2); b.detourSign = Math.random() < 0.5 ? -1 : 1; }
     b.lastPos.copy(b.pos); b.stuckCheck = G.t + 1.5;
@@ -378,8 +378,13 @@ function updateBot(b, dt) {
         for (const m of ev.foes()) if (!m.dead && m.state !== 'evade') { const d = dist2d(m.pos, b.pos); if (d < bd) { bd = d; best = m; } }
         if (best) { startFight(b, best); break; }
       }
-      const c = ev.focus();
-      moveTo(b, c.x + b.evOff[0], c.z + b.evOff[1], dt, 7, 2.5);
+      // keep to a place of their own around the focus; walking an escort along, match its pace
+      const c = ev.focus(), pace = ev.pace ? ev.pace() : 0, h = ev.heading ? ev.heading() : null;
+      let ox = b.evOff[0], oz = b.evOff[1];
+      if (h != null) { const side = b.evOff[0] > 0 ? 2.6 : -2.6, back = -1.5 - Math.abs(b.evOff[1]) * 0.4; ox = Math.cos(h) * side + Math.sin(h) * back; oz = -Math.sin(h) * side + Math.cos(h) * back; }
+      const gx = c.x + ox, gz = c.z + oz, d = Math.hypot(gx - b.pos.x, gz - b.pos.z);
+      if (pace > 0) moveTo(b, gx, gz, dt, d > 6 ? 7 : d > 1.5 ? pace * 1.3 : pace, 0.4);
+      else moveTo(b, gx, gz, dt, 7, 2.5);
       break;
     }
     case 'fight': fight(b, dt); break;

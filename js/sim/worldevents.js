@@ -136,7 +136,7 @@ export const EVENT_DEFS = [
     start(ev) {
       const n = scale(ev), c = ev.cart;
       c.maxHp = c.hp = 600 + 180 * (n - 1);
-      ev.dist = 0; ev.L = routeLength(this.route); ev.ambush = 0;
+      ev.dist = 0; ev.L = routeLength(this.route); ev.ambush = 0; ev.haltUntil = 0; ev.halted = false; ev.warned = 0;
       ev.ambushAt = [ev.L * 0.24, ev.L * 0.52, ev.L * 0.8];
       unitSay(c, 'Right then. Stay close, and mind the trees.');
     },
@@ -147,32 +147,38 @@ export const EVENT_DEFS = [
       // ambushes, at three places along the road
       if (ev.ambush < 3 && ev.dist >= ev.ambushAt[ev.ambush]) {
         const n = scale(ev), k = 2 + n, kinds = [['wolf', 'wolf_old'], ['thug'], ['thug', 'cutpurse']][ev.ambush];
-        const a = along(this.route, ev.dist + 12);
+        const a = along(this.route, ev.dist + 8);
         for (let i = 0; i < k; i++) {
-          const side = i % 2 ? 1 : -1, x = a.x + a.nx * side * rand(18, 26) + rand(-4, 4), z = a.z + a.nz * side * rand(18, 26) + rand(-4, 4);
-          foe(ev, pick(kinds), x, z, () => c.pos, { speed: 5.5, aggro: 6, stop: 2.2, arrive: (m) => {
+          // out of the trees on both sides, a little ahead, and straight for the cart
+          const side = i % 2 ? 1 : -1, x = a.x + a.nx * side * rand(16, 22) + rand(-5, 5), z = a.z + a.nz * side * rand(16, 22) + rand(-5, 5);
+          foe(ev, pick(kinds), x, z, () => c.pos, { speed: 5.5, aggro: 2.5, stop: 2.2, arrive: (m) => {
             // at the cart: hit it
             m.yaw = turnTo(m.yaw, Math.atan2(c.pos.x - m.pos.x, c.pos.z - m.pos.z), 0.3);
             if (G.t >= (m.nextSwing || 0)) { m.nextSwing = G.t + m.atkSpeed; m.attackStart = G.t; const dmg = rand(m.dmg[0], m.dmg[1]); c.hp = Math.max(0, c.hp - dmg); strike(m, c, 'hit'); emit('hit', c, { amount: Math.round(dmg), school: 'physical', src: m }); }
             return 0;
           } });
         }
-        ev.ambush++;
-        unitSay(c, ['Wolves! Keep them off the mule... I mean the cart!', 'Redmasks! Protect the supplies!', 'Another lot of them! Nearly there, hold on!'][ev.ambush - 1]);
+        ev.ambush++; ev.halted = true;
+        unitSay(c, ['Whoa! Wolves, out of the trees! Keep them off the cart!', 'Redmasks! Protect the supplies!', 'Another lot of them! Nearly there, hold on!'][ev.ambush - 1]);
       }
-      // the cart rolls on while nobody's attacking it
-      const threat = alive(ev).some(m => dist2d(m.pos, c.pos) < 14);
+      // at an ambush the cart stops, and only moves on once every attacker is down
+      if (ev.halted && !alive(ev).length) {
+        ev.halted = false; ev.haltUntil = G.t + 2.5;
+        unitSay(c, pick(['That\'s the last of them. Moving on!', 'Clear! Let\'s get going before more turn up.', 'Right, on we go. Stay close.']));
+      }
+      for (const [k, txt] of [[0.5, 'They\'re smashing the barrels! Help!'], [0.25, 'The cart won\'t take much more of this!']]) if (c.hp / c.maxHp < k && ev.warned < (k === 0.5 ? 1 : 2)) { ev.warned = k === 0.5 ? 1 : 2; unitSay(c, txt); }
       c.moveSpeed = 0;
-      if (!threat) {
-        ev.dist += 2.9 * dt;
+      if (!ev.halted && G.t >= ev.haltUntil) {
+        const sp = 3.4;
+        ev.dist += sp * dt;
         const a = along(this.route, ev.dist);
-        c.pos.set(a.x, heightAt(a.x, a.z), a.z); c.yaw = turnTo(c.yaw, a.dir, dt * 3); c.moveSpeed = 2.9;
+        c.pos.set(a.x, heightAt(a.x, a.z), a.z); c.yaw = turnTo(c.yaw, a.dir, dt * 3); c.moveSpeed = sp;
         if (a.end) return 'success';
       }
     },
     objective(ev) {
       if (!ev.cart) return { text: '' };
-      return { text: `Escort the cart to Greyspine Pass (${Math.round(100 * Math.min(1, (ev.dist || 0) / (ev.L || 1)))}%)`, frac: (ev.dist || 0) / (ev.L || 1), sub: { text: 'Cart', frac: ev.cart.hp / ev.cart.maxHp, bar: 'hp' } };
+      return { text: ev.halted ? `Ambush! Defend the cart (${alive(ev).length} left)` : `Escort the cart to Greyspine Pass (${Math.round(100 * Math.min(1, (ev.dist || 0) / (ev.L || 1)))}%)`, frac: (ev.dist || 0) / (ev.L || 1), sub: { text: 'Cart', frac: ev.cart.hp / ev.cart.maxHp, bar: 'hp' } };
     },
     won: (ev) => unitSay(ev.cart, 'Made it, and the barrels all in one piece. The sergeant\'ll stand you a drink for this.'),
     lost: () => emit('chat', 'The supply cart is wrecked, its barrels smashed across the road.', 'quest'),
@@ -303,7 +309,8 @@ function callBots(ev) {
   for (const b of G.bots) {
     if (have >= want) break;
     if (b.dead || b.level < lo - 1 || b.level > hi + 4 || dist2d(b.pos, c) > 260) continue;
-    if (callBot(b, { ev, focus: () => ev.focus(), foes: () => ev.mobs, done: () => ev.state !== 'active' })) {
+    if (callBot(b, { ev, focus: () => ev.focus(), foes: () => ev.mobs, done: () => ev.state !== 'active',
+      pace: () => (ev.cart ? ev.cart.moveSpeed : 0), heading: ev.cart ? () => ev.cart.yaw : null })) {
       have++;
       if (Math.random() < 0.5) general(b, pick(['omw', 'event up, coming', 'on my way!', 'inc, hold on', 'need help? coming']));
     }
