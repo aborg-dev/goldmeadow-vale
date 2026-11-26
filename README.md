@@ -28,6 +28,7 @@ Progress saves automatically to `localStorage`.
 | B C L M H | Bags, Character, Quest log, Map, Help |
 | G | Toggle graphics quality (bloom, grass, shadow detail) |
 | N | Toggle music (the speaker button mutes all sound) |
+| F3 | FPS counter (frame time, draw calls, triangles) |
 
 ## Valcrest, the capital
 

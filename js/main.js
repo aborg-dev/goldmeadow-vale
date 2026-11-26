@@ -310,9 +310,33 @@ initGamepad({
 });
 
 let last = performance.now(), saveTimer = 0, previewT = 0;
+// ---------------- FPS counter (F3) ----------------
+const fpsEl = $('fps');
+let fpsOn = false, fpsFrames = 0, fpsTime = 0, fpsWorst = 0;
+try { fpsOn = localStorage.getItem('goldmeadow_fps') === 'on'; } catch (e) { /* ignore */ }
+fpsEl.style.display = fpsOn ? 'block' : 'none';
+renderer.info.autoReset = false; // the post-processing chain renders several times per frame; count them all
+addEventListener('keydown', (e) => {
+  if (e.key !== 'F3' || typing()) return;
+  e.preventDefault();
+  fpsOn = !fpsOn; fpsEl.style.display = fpsOn ? 'block' : 'none';
+  try { localStorage.setItem('goldmeadow_fps', fpsOn ? 'on' : 'off'); } catch (err) { /* ignore */ }
+});
+function updateFps(rawDt) {
+  if (!fpsOn) return;
+  fpsFrames++; fpsTime += rawDt; fpsWorst = Math.max(fpsWorst, rawDt);
+  if (fpsTime < 0.5) return;
+  const fps = fpsFrames / fpsTime, ms = fpsTime / fpsFrames * 1000, r = renderer.info.render;
+  fpsEl.innerHTML = `<b style="color:${fps >= 50 ? '#7cf06a' : fps >= 30 ? '#ffd84a' : '#ff5a4a'}">${fps.toFixed(0)} FPS</b> · ${ms.toFixed(1)} ms (worst ${(fpsWorst * 1000).toFixed(0)})<br>`
+    + `${Math.round(r.calls / fpsFrames)} draws · ${(r.triangles / fpsFrames / 1000).toFixed(0)}k tris · ${hiQuality ? 'High' : 'Low'} · ${renderer.getPixelRatio().toFixed(2)}x`;
+  fpsFrames = 0; fpsTime = 0; fpsWorst = 0; renderer.info.reset();
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   let dt = (now - last) / 1000; last = now;
+  updateFps(dt);
+  if (!fpsOn) renderer.info.reset();
   if (dt > 0.1) dt = 0.1;
   const pad = pollGamepad();
   skyEnv = updateSky(dt, camera, started ? G.player.pos : new THREE.Vector3(0, 0, 0), now / 1000);

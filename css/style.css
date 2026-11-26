@@ -354,3 +354,5 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-f
 #tooltip .tt-dim { margin-top: 2px; }
 .padDiag { white-space: pre-wrap; font-size: 12px; line-height: 1.45; color: #cfe8ff; background: rgba(0, 0, 0, .4); padding: 6px 10px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(226, 193, 114, .15); user-select: text; }
 .padDiag.small { margin-top: 8px; max-width: 640px; text-align: center; color: #cfc2a6; background: rgba(0, 0, 0, .45); }
+#fps { position: fixed; left: 50%; top: 6px; transform: translateX(-50%); z-index: 60; display: none; pointer-events: none; padding: 3px 10px; border-radius: 5px;
+  font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; color: #e8dcc0; text-align: center; background: rgba(0, 0, 0, .55); box-shadow: inset 0 0 0 1px rgba(226, 193, 114, .3); }
