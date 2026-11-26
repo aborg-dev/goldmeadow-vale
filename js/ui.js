@@ -1,6 +1,6 @@
 // HTML/CSS user interface: unit frames, action bar, windows, nameplates, floating text, minimap.
 import * as THREE from 'three';
-import { ABILITIES, CLASSES, ITEMS, QUALITY, QUESTS, NPCS, SLOTS, SLOT_NAMES, XP_TABLE, MAX_LEVEL, REGIONS, ZONE_NAME, LANDMARKS, CITY } from './sim/data.js';
+import { ABILITIES, CLASSES, ITEMS, QUALITY, QUESTS, NPCS, SLOTS, SLOT_NAMES, XP_TABLE, MAX_LEVEL, REGIONS, ZONE_NAME, LANDMARKS, CITY, SPAWNS, OBJECT_SPAWNS, QUEST_DROPS } from './sim/data.js';
 import {
   G, useAbility, costOf, useBagItem, sellItem, unequip, canEquip, buyItem, sellJunk, takeLoot, acceptQuest, turnInQuest, abandonQuest,
   questStatus, objProgress, questComplete, npcQuests, releaseSpirit, bagCount, destroyItem, mobXP,
@@ -424,34 +424,145 @@ function regionAtCached(x, z) {
   return best;
 }
 
-export function drawWorldMap() {
-  const cv = $('worldMap'), ctx = cv.getContext('2d'), S = cv.width;
-  ctx.drawImage(world.mapCanvas, 0, 0, S, S);
-  const toMap = (x, z) => [(x + world.HALF) / world.SIZE * S, (z + world.HALF) / world.SIZE * S];
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (const r of REGIONS) {
-    const [x, y] = toMap(r.c[0], r.c[1]);
-    ctx.font = 'bold 15px Georgia'; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.strokeText(r.name, x, y); ctx.fillStyle = '#ffe9a8'; ctx.fillText(r.name, x, y);
+// ---------------- world map: zoom, pan, quest areas and hover details ----------------
+const mapView = { zoom: 1, cx: 0, cz: 0, hover: null, mx: -1, my: -1, drag: null, sized: 0 };
+const MAP_MAX_ZOOM = 6;
+/** Where each active quest sends you: circles in world space, from the spawn and object data. */
+function questAreas() {
+  const out = [], p = G.player;
+  const spawnsOf = (types) => SPAWNS.filter(sp => types.includes(sp.type)).map(sp => ({ x: sp.shore ? sp.c[0] : sp.c[0], z: sp.c[1], r: sp.shore ? sp.r + 8 : Math.max(9, sp.r + 4) }));
+  for (const qid in p.quests) {
+    const q = QUESTS[qid];
+    if (questComplete(qid)) continue;
+    q.obj.forEach((o, i) => {
+      if (objProgress(qid, i) >= o.count) return;
+      let areas = [];
+      if (o.type === 'kill' || o.type === 'hit') areas = spawnsOf(o.mob);
+      else if (o.type === 'explore' && LANDMARKS[o.spot]) { const L = LANDMARKS[o.spot]; areas = [{ x: L.pos[0], z: L.pos[1], r: Math.max(7, L.r) }]; }
+      else if (o.type === 'collect') {
+        const objs = OBJECT_SPAWNS.filter(d => d.item === o.item);
+        for (const d of objs) {
+          const xs = d.pts.map(v => v[0]), zs = d.pts.map(v => v[1]);
+          const x = (Math.min(...xs) + Math.max(...xs)) / 2, z = (Math.min(...zs) + Math.max(...zs)) / 2;
+          areas.push({ x, z, r: Math.max(8, ...d.pts.map(v => Math.hypot(v[0] - x, v[1] - z) + 5)) });
+        }
+        const droppers = Object.keys(QUEST_DROPS).filter(t => QUEST_DROPS[t].some(d => d.item === o.item));
+        areas.push(...spawnsOf(droppers));
+      }
+      for (const a of areas) out.push({ ...a, qid });
+    });
   }
-  ctx.font = 'bold 22px Georgia';
+  return out;
+}
+function questLine(qid) {
+  const q = QUESTS[qid], st = questStatus(qid);
+  let h = `<div class="tt-gold" style="margin-top:6px;font-weight:700">${esc(q.name)} <span class="tt-dim">[${q.level}]</span></div>`;
+  if (st === 'available') h += `<div class="tt-dim">Available: talk to ${esc(NPCS[q.giver].name)}</div>`;
+  else if (st === 'complete') h += `<div class="tt-green">Ready to turn in to ${esc(NPCS[q.turnin].name)}</div>`;
+  else if (st === 'active') {
+    if (!q.obj.length) h += `<div class="tt-dim">Speak with ${esc(NPCS[q.turnin].name)}</div>`;
+    q.obj.forEach((o, i) => { const n = objProgress(qid, i), done = n >= o.count; h += `<div style="color:${done ? '#8a8a8a' : '#fff'}">- ${esc(o.label)}: ${n}/${o.count}</div>`; });
+  }
+  return h;
+}
+function mapHoverHtml(h) {
+  if (h.kind === 'npc') {
+    const n = h.npc, list = npcQuests(n.npcId);
+    return `<div class="tt-title">${esc(n.name)}</div>${n.title ? `<div class="tt-dim">&lt;${esc(n.title)}&gt;</div>` : ''}` + list.map(e => questLine(e.qid)).join('');
+  }
+  if (h.kind === 'area') return [...new Set(h.qids)].map(questLine).join('').replace('margin-top:6px;', '');
+  if (h.kind === 'landmark') return `<div class="tt-title">${esc(h.L.name)}</div>${h.L.desc ? `<div class="tt-dim">${esc(h.L.desc[0].toUpperCase() + h.L.desc.slice(1))}.</div>` : ''}`;
+  return '';
+}
+function mapSpan() { return world.SIZE / mapView.zoom; }
+function clampMapView() {
+  const half = mapSpan() / 2, lim = world.HALF - half;
+  mapView.cx = Math.max(-lim, Math.min(lim, mapView.cx)); mapView.cz = Math.max(-lim, Math.min(lim, mapView.cz));
+}
+function setupWorldMap() {
+  const cv = $('worldMap');
+  const local = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left), (e.clientY - r.top), r.width]; };
+  const toWorld = (mx, my, W) => [mapView.cx + (mx / W - 0.5) * mapSpan(), mapView.cz + (my / W - 0.5) * mapSpan()];
+  cv.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const [mx, my, W] = local(e), [wx, wz] = toWorld(mx, my, W);
+    mapView.zoom = Math.max(1, Math.min(MAP_MAX_ZOOM, mapView.zoom * Math.pow(1.0015, -e.deltaY)));
+    // keep the point under the cursor in place
+    mapView.cx = wx - (mx / W - 0.5) * mapSpan(); mapView.cz = wz - (my / W - 0.5) * mapSpan();
+    clampMapView(); drawWorldMap();
+  }, { passive: false });
+  cv.addEventListener('mousedown', (e) => { if (e.button === 0) { mapView.drag = { x: e.clientX, y: e.clientY, cx: mapView.cx, cz: mapView.cz }; cv.style.cursor = 'grabbing'; } });
+  addEventListener('mouseup', () => { if (mapView.drag) { mapView.drag = null; cv.style.cursor = ''; } });
+  addEventListener('mousemove', (e) => {
+    if (!mapView.drag) return;
+    const W = cv.getBoundingClientRect().width, k = mapSpan() / W;
+    mapView.cx = mapView.drag.cx - (e.clientX - mapView.drag.x) * k; mapView.cz = mapView.drag.cz - (e.clientY - mapView.drag.y) * k;
+    clampMapView(); drawWorldMap();
+  });
+  cv.addEventListener('mousemove', (e) => { const [mx, my] = local(e); mapView.mx = mx; mapView.my = my; mapView.ev = e; drawWorldMap(); });
+  cv.addEventListener('mouseleave', () => { mapView.mx = mapView.my = -1; mapView.hover = null; hideTip(); drawWorldMap(); });
+  cv.addEventListener('dblclick', () => { mapView.zoom = 1; mapView.cx = mapView.cz = 0; drawWorldMap(); });
+}
+
+export function drawWorldMap() {
+  const cv = $('worldMap');
+  // draw at the screen's real pixel density so text and lines stay sharp
+  const W = cv.getBoundingClientRect().width || 640, dpr = Math.min(3, devicePixelRatio || 1), px = Math.round(W * dpr);
+  if (cv.width !== px) { cv.width = cv.height = px; }
+  if (!mapView.sized) { mapView.sized = 1; setupWorldMap(); }
+  const ctx = cv.getContext('2d'), S = W;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const span = mapSpan(), z = mapView.zoom, mc = world.mapCanvas, k = mc.width / world.SIZE;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.fillStyle = '#1a2a12'; ctx.fillRect(0, 0, S, S);
+  ctx.drawImage(mc, (mapView.cx - span / 2 + world.HALF) * k, (mapView.cz - span / 2 + world.HALF) * k, span * k, span * k, 0, 0, S, S);
+  const toMap = (x, zz) => [((x - mapView.cx) / span + 0.5) * S, ((zz - mapView.cz) / span + 0.5) * S];
+  const ui = Math.min(1.6, 0.85 + z * 0.12); // labels grow a little as you zoom in
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  const label = (text, x, y, font, fill, w = 4) => { ctx.font = font; ctx.lineWidth = w; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.strokeText(text, x, y); ctx.fillStyle = fill; ctx.fillText(text, x, y); };
+  // hover detection (cursor in CSS pixels)
+  const { mx, my } = mapView;
+  let hover = null;
+  // quest areas
+  const areas = questAreas(), hovered = [];
+  for (const a of areas) { const [x, y] = toMap(a.x, a.z); if (Math.hypot(mx - x, my - y) < a.r / span * S) hovered.push(a.qid); }
+  for (const a of areas) {
+    const [x, y] = toMap(a.x, a.z), r = a.r / span * S, hot = hovered.includes(a.qid);
+    ctx.fillStyle = hot ? 'rgba(255,210,0,0.28)' : 'rgba(255,210,0,0.13)'; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    ctx.setLineDash([5, 4]); ctx.strokeStyle = hot ? 'rgba(255,225,90,0.95)' : 'rgba(255,210,0,0.55)'; ctx.lineWidth = hot ? 2 : 1.4; ctx.stroke(); ctx.setLineDash([]);
+  }
+  // region names (fade out when zoomed in close, where landmarks take over)
+  ctx.globalAlpha = Math.max(0.35, 1.15 - z * 0.15);
+  for (const r of REGIONS) { const [x, y] = toMap(r.c[0], r.c[1]); label(r.name, x, y, `italic 700 ${Math.round(15 * ui)}px Georgia`, '#ffe9a8'); }
+  ctx.globalAlpha = 1;
+  for (const id in LANDMARKS) {
+    if ((id === 'plaza' || id === 'gate') && z < 2.5) continue;
+    const L = LANDMARKS[id], [x, y] = toMap(L.pos[0], L.pos[1]);
+    if (z < 1.6 && id !== 'keep' && Math.hypot(L.pos[0] - CITY.x, L.pos[1] - CITY.z) < CITY.r) continue; // the city is crowded at full view
+    ctx.fillStyle = '#ffe9a8'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 2.6, 0, 7); ctx.fill(); ctx.stroke();
+    label(L.name, x, y + 10, `${Math.round(10.5 * ui)}px Georgia`, '#ffe9a8', 3);
+    if (!hover && Math.hypot(mx - x, my - y) < 9) hover = { kind: 'landmark', L };
+  }
+  // quest givers
   for (const n of G.npcs) {
     if (!n.questMarker || n.questMarker === 'low') continue;
-    const [x, y] = toMap(n.pos.x, n.pos.z); const ch = n.questMarker === 'avail' ? '!' : '?';
-    ctx.lineWidth = 4; ctx.strokeStyle = '#000'; ctx.strokeText(ch, x, y - 14); ctx.fillStyle = n.questMarker === 'prog' ? '#aaa' : '#ffd200'; ctx.fillText(ch, x, y - 14);
+    const [x, y] = toMap(n.pos.x, n.pos.z), ch = n.questMarker === 'avail' ? '!' : '?';
+    const hot = Math.hypot(mx - x, my - (y - 12)) < 13;
+    if (hot) hover = { kind: 'npc', npc: n };
+    label(ch, x, y - 12, `bold ${Math.round((hot ? 27 : 22) * ui)}px Georgia`, n.questMarker === 'prog' ? '#b8b8b8' : '#ffd200', 4.5);
   }
-  ctx.font = '10px Georgia';
-  for (const id in LANDMARKS) {
-    if (id === 'plaza' || id === 'gate') continue;
-    const L = LANDMARKS[id], [x, y] = toMap(L.pos[0], L.pos[1]);
-    ctx.fillStyle = '#ffe9a8'; ctx.beginPath(); ctx.arc(x, y, 2, 0, 7); ctx.fill();
-    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(L.name, x, y + 9); ctx.fillText(L.name, x, y + 9);
-  }
+  if (!hover && hovered.length) hover = { kind: 'area', qids: hovered };
   if (G.waypoint) { const [x, y] = toMap(G.waypoint.x, G.waypoint.z); ctx.fillStyle = '#7fe0ff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill(); ctx.stroke(); }
-  const p = G.player, [px, py] = toMap(p.pos.x, p.pos.z);
-  ctx.save(); ctx.translate(px, py); ctx.rotate(Math.atan2(Math.cos(p.yaw), Math.sin(p.yaw)));
+  // the player
+  const p = G.player, [px2, py2] = toMap(p.pos.x, p.pos.z);
+  ctx.save(); ctx.translate(px2, py2); ctx.rotate(Math.atan2(Math.cos(p.yaw), Math.sin(p.yaw)));
   ctx.fillStyle = '#ffeb3b'; ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(11, 0); ctx.lineTo(-7, 7); ctx.lineTo(-3, 0); ctx.lineTo(-7, -7); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
-  ctx.font = 'bold 18px Georgia'; ctx.lineWidth = 4; ctx.strokeStyle = '#000'; ctx.strokeText(ZONE_NAME, S / 2, 20); ctx.fillStyle = '#fff'; ctx.fillText(ZONE_NAME, S / 2, 20);
+  if (z < 1.3) label(ZONE_NAME, S / 2, 20, 'bold 18px Georgia', '#fff');
+  // tooltip
+  if (hover && mapView.ev) { cv.style.cursor = mapView.drag ? 'grabbing' : 'help'; showTip(mapHoverHtml(hover), mapView.ev); }
+  else if (mapView.hover) { hideTip(); cv.style.cursor = mapView.drag ? 'grabbing' : ''; }
+  mapView.hover = hover;
 }
 
 // ---------------- windows ----------------

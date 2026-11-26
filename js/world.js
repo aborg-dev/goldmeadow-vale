@@ -462,27 +462,89 @@ function buildHideout() {
 }
 
 // ---------- map image ----------
-function buildMapCanvas(trees) {
-  const res = 512, cv = document.createElement('canvas'); cv.width = cv.height = res;
+/**
+ * The map image used by the minimap and the world map: 2048 px for the 640-yard valley (3.2 px per
+ * yard). Terrain colour is smooth, so it is computed at 512 and scaled up; hill shading, contour
+ * lines and the shoreline are computed at 1024 from the height grid (cheap); roads, buildings,
+ * trees and the city walls are drawn as crisp shapes at full size.
+ */
+const MAP_RES = 2048;
+function buildMapCanvas(pines, oaks) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = MAP_RES;
   const ctx = cv.getContext('2d');
-  const img = ctx.createImageData(res, res);
-  const c = new THREE.Color();
-  for (let j = 0; j < res; j++) for (let i = 0; i < res; i++) {
-    const x = -HALF + (i + 0.5) / res * SIZE, z = -HALF + (j + 0.5) / res * SIZE;
-    const h = heightAt(x, z);
-    terrainColor(x, z, h, c);
-    if (isWater(x, z) || (dist(x, z, LAKE.x, LAKE.z) < LAKE.r && h < 0)) c.setRGB(0.22, 0.42, 0.62);
-    const shade = 0.85 + Math.min(0.3, Math.max(-0.3, (heightAt(x + 2, z - 2) - h) * -0.12));
-    const k = (j * res + i) * 4;
-    img.data[k] = Math.min(255, c.r * 255 * shade); img.data[k + 1] = Math.min(255, c.g * 255 * shade); img.data[k + 2] = Math.min(255, c.b * 255 * shade); img.data[k + 3] = 255;
+  const k = MAP_RES / SIZE, X = (x) => (x + HALF) * k;
+  // 1. terrain colour (low resolution, smoothly scaled)
+  {
+    const res = 512, lo = document.createElement('canvas'); lo.width = lo.height = res;
+    const lctx = lo.getContext('2d'), img = lctx.createImageData(res, res), c = new THREE.Color();
+    for (let j = 0; j < res; j++) for (let i = 0; i < res; i++) {
+      const x = -HALF + (i + 0.5) / res * SIZE, z = -HALF + (j + 0.5) / res * SIZE;
+      terrainColor(x, z, heightAt(x, z), c);
+      const o = (j * res + i) * 4;
+      img.data[o] = c.r * 255; img.data[o + 1] = c.g * 255; img.data[o + 2] = c.b * 255; img.data[o + 3] = 255;
+    }
+    lctx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(lo, 0, 0, MAP_RES, MAP_RES);
   }
-  ctx.putImageData(img, 0, 0);
-  ctx.fillStyle = 'rgba(20,50,15,0.55)';
-  for (const t of trees) { const px = (t[0] + HALF) / SIZE * res, pz = (t[2] + HALF) / SIZE * res; ctx.beginPath(); ctx.arc(px, pz, 1.4, 0, 7); ctx.fill(); }
-  drawCityOnMap(ctx, res);
-  ctx.fillStyle = '#3a2a1a';
+  // 2. relief: hill shading lit from the north-west, contour lines every 2.5 yards, and the lake
+  {
+    const res = 1024, hi = document.createElement('canvas'); hi.width = hi.height = res;
+    const hctx = hi.getContext('2d'), img = hctx.createImageData(res, res), st = SIZE / res;
+    const water = (x, z, h) => h < WATER_Y - 0.05 && dist(x, z, LAKE.x, LAKE.z) < LAKE.r + 8;
+    for (let j = 0; j < res; j++) for (let i = 0; i < res; i++) {
+      const x = -HALF + (i + 0.5) * st, z = -HALF + (j + 0.5) * st;
+      const h = heightAt(x, z), hx = heightAt(x + st, z), hz = heightAt(x, z + st);
+      const o = (j * res + i) * 4, d = img.data;
+      if (water(x, z, h)) {
+        // deeper water is darker; a pale rim marks the shore
+        const shore = !water(x + st, z, hx) || !water(x, z + st, hz) || !water(x - st, z, heightAt(x - st, z)) || !water(x, z - st, heightAt(x, z - st));
+        const deep = Math.min(1, -h / 4.5);
+        if (shore) { d[o] = 200; d[o + 1] = 225; d[o + 2] = 235; d[o + 3] = 230; }
+        else { d[o] = 50 - deep * 22; d[o + 1] = 104 - deep * 34; d[o + 2] = 150 - deep * 30; d[o + 3] = 255; }
+        continue;
+      }
+      // slope towards the light (north-west) brightens, away darkens; saturates gently on cliffs
+      const slope = (h - heightAt(x - st, z - st)) / (st * 1.414);
+      const lit = Math.tanh(slope * 0.8);
+      const grad = Math.hypot(hx - h, hz - h) / st;
+      // contour lines every 2.5 yards on gentle ground, only every 10 on steeper slopes, none on cliffs
+      const band = Math.floor(h / 2.5), major = Math.floor(h / 10);
+      const minorLine = grad < 0.9 && (band !== Math.floor(hx / 2.5) || band !== Math.floor(hz / 2.5));
+      const majorLine = grad < 2.2 && (major !== Math.floor(hx / 10) || major !== Math.floor(hz / 10));
+      if ((minorLine || majorLine) && h > 1) { d[o] = 40; d[o + 1] = 30; d[o + 2] = 15; d[o + 3] = majorLine ? 60 : 30; }
+      else if (lit > 0) { d[o] = 255; d[o + 1] = 248; d[o + 2] = 220; d[o + 3] = lit * 75; }
+      else { d[o] = 10; d[o + 1] = 18; d[o + 2] = 8; d[o + 3] = -lit * 95; }
+    }
+    hctx.putImageData(img, 0, 0);
+    ctx.drawImage(hi, 0, 0, MAP_RES, MAP_RES);
+  }
+  // 3. fields (furrows)
+  ctx.strokeStyle = 'rgba(70,45,20,0.35)'; ctx.lineWidth = 1.2;
+  for (const f of FIELDS) for (let z = f[1] + 1.5; z < f[3]; z += 2.2) { ctx.beginPath(); ctx.moveTo(X(f[0]), X(z)); ctx.lineTo(X(f[2]), X(z)); ctx.stroke(); }
+  // 4. roads: a dark edge under a packed-dirt centre
+  ctx.lineCap = ctx.lineJoin = 'round';
+  for (const [w, col] of [[4.6, 'rgba(60,40,20,0.55)'], [3.2, '#b89a68']]) {
+    ctx.strokeStyle = col; ctx.lineWidth = w * k;
+    for (const r of ROADS) { ctx.beginPath(); r.forEach(([x, z], n) => (n ? ctx.lineTo(X(x), X(z)) : ctx.moveTo(X(x), X(z)))); ctx.stroke(); }
+  }
+  // 5. trees: dark pine dots and rounder, lighter oak crowns, each with a soft shadow
+  const tree = (t, r, col, hl) => {
+    const x = X(t[0]), y = X(t[2]), R = r * t[3] * k;
+    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.arc(x + R * 0.35, y + R * 0.35, R, 0, 7); ctx.fill();
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.fill();
+    ctx.fillStyle = hl; ctx.beginPath(); ctx.arc(x - R * 0.3, y - R * 0.3, R * 0.45, 0, 7); ctx.fill();
+  };
+  for (const t of pines) tree(t, 1.1, '#24461f', '#2e5628');
+  for (const t of oaks) tree(t, 1.5, '#3a6a2a', '#5a8a3a');
+  // 6. the city, then buildings and walls as solid blocks with a lit edge
+  drawCityOnMap(ctx, MAP_RES);
   for (const b of boxes) {
-    ctx.fillRect((b.x0 + HALF) / SIZE * res, (b.z0 + HALF) / SIZE * res, (b.x1 - b.x0) / SIZE * res, (b.z1 - b.z0) / SIZE * res);
+    const x = X(b.x0), y = X(b.z0), w = (b.x1 - b.x0) * k, h = (b.z1 - b.z0) * k;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(x + 2, y + 2, w, h);
+    ctx.fillStyle = '#6e4a34'; ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = 'rgba(255,230,190,0.35)'; ctx.lineWidth = 1.5; ctx.strokeRect(x + 0.75, y + 0.75, w - 1.5, h - 1.5);
+    ctx.strokeStyle = 'rgba(20,10,5,0.85)'; ctx.lineWidth = 1; ctx.strokeRect(x, y, w, h);
   }
   return cv;
 }
@@ -954,7 +1016,7 @@ export function buildWorld(sc, { headless = false } = {}) {
   if (headless) return;
   texturizeScene();
   buildGrass();
-  world.mapCanvas = buildMapCanvas(veg.pines.concat(veg.oaks));
+  world.mapCanvas = buildMapCanvas(veg.pines, veg.oaks);
 }
 
 let lastT = 0, smokeAcc = 0;

@@ -328,7 +328,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-f
 .lootItem { display: flex; gap: 10px; align-items: center; padding: 4px; cursor: pointer; border-radius: 6px; font-size: 13px; margin-bottom: 4px; background: linear-gradient(90deg, rgba(0, 0, 0, .4), transparent); }
 .lootItem:hover { box-shadow: inset 0 0 0 1px rgba(226, 193, 114, .45); }
 #mapWin { left: 50%; top: 50%; transform: translate(-50%, -50%); }
-#worldMap { width: min(640px, 78vh); height: min(640px, 78vh); display: block; border-radius: 4px; box-shadow: 0 0 0 1px #000, 0 0 0 3px var(--gold-lo), 0 0 0 4px #000, inset 0 0 30px #000; }
+#mapHint { margin-top: 8px; text-align: center; font-size: 12px; color: #b8a888; }
+#worldMap { cursor: grab; width: min(800px, 80vh); height: min(800px, 80vh); display: block; border-radius: 4px; box-shadow: 0 0 0 1px #000, 0 0 0 3px var(--gold-lo), 0 0 0 4px #000, inset 0 0 30px #000; }
 #helpWin { left: 50%; top: 50%; transform: translate(-50%, -50%); width: 580px; font-size: 14px; line-height: 1.6; }
 #helpWin table { width: 100%; border-collapse: collapse; } #helpWin tr:nth-child(odd) td { background: rgba(0, 0, 0, .25); }
 #helpWin td { padding: 3px 8px; vertical-align: top; } #helpWin td:first-child { color: var(--gold); font-weight: 700; white-space: nowrap; width: 170px; }
