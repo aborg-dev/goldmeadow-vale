@@ -41,6 +41,7 @@ from `localhost` doesn't carry over to the hosted version. Controllers work too,
 | B C L M K H | Bags, Character, Quest log, Map, Professions, Help |
 | G | Toggle graphics quality (bloom, grass, shadow detail) |
 | N | Toggle music (the speaker button mutes all sound) |
+| V | Toggle quest voices |
 | F3 | FPS counter (frame time, draw calls, triangles) |
 
 ## Valcrest, the capital
@@ -62,6 +63,17 @@ Undercroft rats, find a lost cat, track down a thief, and finally become *Champi
 
 Citizens run errands and chat, guards patrol, kids play tag, pigeons scatter, and the cathedral bells ring. Talk
 to any guard (right-click) for directions, which marks the destination on your minimap and map.
+
+## Voices
+
+Quest givers read their greeting and quest text aloud when you talk to them, each in their own voice. Guards
+speak their directions, and citizens speak their small talk. Music and ambience dip while someone is talking.
+
+- **Controls:** the speaker icon in the dialog title replays or stops a line, **V** turns voices on or off, and the
+  mute button silences them too.
+- **Where the voices come from:** the browser's built-in speech synthesis. Windows, macOS, Android, and Chrome ship
+  with voices. On Linux, Firefox and Chromium need `speech-dispatcher` installed (with `espeak-ng` or another
+  synthesizer). Without any voices the game stays silent and says so once in chat.
 
 ## Professions
 
@@ -132,6 +144,7 @@ When a window is open, the D-pad moves a highlight and A selects (for bag and ge
 - `js/data.js` holds classes, abilities, items, mobs, spawns, NPCs, and quests. Tune balance here.
 - `js/world.js` holds terrain, vegetation, buildings, collision, and the map image.
 - `js/models.js` holds procedural low-poly character models with jointed limbs, and their animation.
+- `js/voice.js` holds spoken dialogue: quest givers, guards, and citizens read their lines through the browser's speech synthesis.
 - `js/audio.js` holds the synthesized sound: effects, positional audio, reverb, ambience, and generative music.
 - `js/sky.js` holds the day/night cycle, weather, sky dome, clouds, rain, lightning, and night lights.
 - `js/post.js` holds the height fog and god-ray pass, plus the color grade.

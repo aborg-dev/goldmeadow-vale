@@ -10,10 +10,18 @@ export function setMuted(m) {
   muted = m;
   if (master) master.gain.setTargetAtTime(m ? 0 : 0.55, ctx.currentTime, 0.05);
 }
+let ducked = false;
+/** Lower music and ambience while someone is talking. */
+export function duck(on) {
+  ducked = on;
+  if (!ctx) return;
+  if (musBus) musBus.gain.setTargetAtTime((musicOn ? 0.5 : 0) * (on ? 0.3 : 1), ctx.currentTime, 0.25);
+  if (ambBus) ambBus.gain.setTargetAtTime(0.55 * (on ? 0.55 : 1), ctx.currentTime, 0.25);
+}
 export function setMusic(on) {
   musicOn = on;
   try { localStorage.setItem('goldmeadow_music', on ? 'on' : 'off'); } catch (e) { /* ignore */ }
-  if (musBus) musBus.gain.setTargetAtTime(on ? 0.5 : 0, ctx.currentTime, 0.6);
+  if (musBus) musBus.gain.setTargetAtTime((on ? 0.5 : 0) * (ducked ? 0.3 : 1), ctx.currentTime, 0.6);
 }
 
 function makeIR(c, secs = 2.4, decay = 3) {

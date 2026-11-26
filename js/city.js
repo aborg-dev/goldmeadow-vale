@@ -107,7 +107,9 @@ function addPerson(kind, at, o = {}) {
   const title = kind === 'guard' ? 'City Watch' : kind === 'kid' ? 'Child' : kind === 'bard' ? 'Bard' : role[0];
   const sub = kind === 'citizen' ? (role[1] || 'any') : kind;
   const look = makeLook(role && role[1] === 'noble' ? 'noble' : kind);
+  const vg = kind === 'kid' ? 'child' : kind === 'guard' ? 'male' : Math.random() < 0.5 ? 'female' : 'male';
   const c = {
+    voice: { gender: vg, pitch: 0.85 + Math.random() * 0.3, rate: 0.92 + Math.random() * 0.2 },
     kind: 'citizen', role: kind, sub, name, title, level: kind === 'guard' ? 30 : 1, dead: false, auras: [], hp: 1, maxHp: 1, radius: 0.5,
     pos: new THREE.Vector3(), yaw: rand(0, 6.28), def: kind === 'guard' ? { guard: true, greet: 'Need directions? I know every street in Valcrest.' } : { greet: pick(LINES[sub] || LINES.any) },
     node: o.node || null, prevNode: null, goal: null, wait: rand(0, 4), speed: 0, sayAt: 0, loop: o.loop || null, loopI: 0, home: o.home, anchor: o.anchor,
@@ -168,7 +170,9 @@ function say(c, text) {
 export function interactCitizen(c) {
   if (c.role === 'guard') { UI.openNpc(c); return; }
   c.talkUntil = G.t + 6; c.yaw = Math.atan2(G.player.pos.x - c.pos.x, G.player.pos.z - c.pos.z);
-  say(c, pick(LINES[c.sub] || LINES.any));
+  const line = pick(LINES[c.sub] || LINES.any);
+  say(c, line);
+  UI.talk(c, null, line);
 }
 export function landmarkList() { return Object.entries(LANDMARKS).map(([id, l]) => ({ id, ...l })); }
 

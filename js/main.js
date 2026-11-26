@@ -17,6 +17,7 @@ import {
 import * as UI from './ui.js';
 import { CLASSES, ZONE_NAME, CITY } from './data.js';
 import { interactCitizen } from './city.js';
+import { setVoiceOn, voiceOn, setVoiceMuted } from './voice.js';
 import { setMuted, muted, sfx, updateAudio, setMusic, musicOn } from './audio.js';
 import { svgIcon } from './icons.js';
 import { onPlayerChat, interactBot } from './bots.js';
@@ -123,6 +124,7 @@ addEventListener('keydown', (e) => {
   if (k === 'h' || k === 'f1') { e.preventDefault(); UI.toggleWindow('helpWin'); }
   if (k === 'f') { if (G.target && G.target.kind === 'mob' && !G.target.dead) startAutoAttack(); }
   if (k === 'escape') escapeAction();
+  if (k === 'v') { setVoiceOn(!voiceOn); UI.chat(`Quest voices: ${voiceOn ? 'On' : 'Off'}`, 'sys'); }
   if (k === 'n') { setMusic(!musicOn); UI.chat(`Music: ${musicOn ? 'On' : 'Off'}`, 'sys'); }
   if (k === 'g') { hiQuality = !hiQuality; try { localStorage.setItem('goldmeadow_gfx', hiQuality ? 'high' : 'low'); } catch (e) { /* ignore */ } applyQuality(); UI.chat(`Graphics quality: ${hiQuality ? 'High' : 'Low'}`, 'sys'); }
 });
@@ -303,7 +305,7 @@ function startGame(save, fresh) {
   if (fresh) setTimeout(() => UI.toggleWindow('helpWin', true), 600);
 }
 
-$('btnSound').onclick = () => { setMuted(!muted); $('btnSound').innerHTML = svgIcon(muted ? 'mute' : 'speaker', '#e8d8b0'); };
+$('btnSound').onclick = () => { setMuted(!muted); setVoiceMuted(muted); $('btnSound').innerHTML = svgIcon(muted ? 'mute' : 'speaker', '#e8d8b0'); };
 
 // ---------------- loop ----------------
 initGamepad({
