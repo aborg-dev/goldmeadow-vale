@@ -3,10 +3,13 @@
 // wall, house and tree there as a collision shape (buildWorld(scene, { headless: true }) does only
 // that and skips textures, grass and the map image, for running the simulation outside a browser).
 import * as THREE from 'three';
-import { CITY, cp, cd, cdl, ZONES, zp, STREETS, DISTRICTS } from './sim/data.js';
+import { CITY, cp, cd, cdl, ZONES, zp, DISTRICTS } from './sim/data.js';
+import {
+  WALL, GATE, wallSD, waterSD as harbourSD, seaSD, toWater, BAY, BRIDGE, RAMPS, STREETS, LEVEL, UPPER, MIDDLE, levelOf, RESERVED, STREET_SEGS, BLOCKS, PIERS, DECKS, streetEdgeDist, cityGround, segDist,
+} from './sim/cityplan.js';
 import {
   X0, Z0, SIZE_X, SIZE_Z, CX, CZ, NX, NZ, ROW, STEP, heights, LAKE, QUARRY, WATER_Y, WILDS, hash, fbm, smooth, dist, inField, FIELDS, ROADS, isWater, boxes, boxesNear, roadDist,
-  heightAt as groundAt, addBox as tAddBox, addCircle as tAddCircle, collide,
+  heightAt as groundAt, groundHeight, cityWaterSD, addBox as tAddBox, addCircle as tAddCircle, collide,
 } from './sim/terrain.js';
 import * as FX from './fx.js';
 import { texturize } from './pixtex.js';
@@ -101,7 +104,7 @@ function terrainColor(x, z, h, out) {
   if (dp < 140) out.lerp(COL.pine, smooth(140, 70, dp) * 0.8);
   const dd = dist(x, z, W.downs[0], W.downs[1]);
   if (dd < 125) { out.lerp(COL.heath, smooth(125, 60, dd) * 0.75); if (fbm(x * 0.04 + 9, z * 0.04) > 0.55) out.lerp(COL.heather, smooth(125, 60, dd) * 0.5); }
-  const de = dist(x, z, W.eastreach[0], W.eastreach[1]);
+  const de = dist(x, z, W.ironreach[0], W.ironreach[1]);
   if (de < 125) out.lerp(COL.dry, smooth(125, 60, de) * 0.6);
   const df = dist(x, z, W.fenwick[0], W.fenwick[1]);
   if (df < 95) out.lerp(COL.moss, smooth(95, 40, df) * 0.8);
@@ -123,40 +126,29 @@ function terrainColor(x, z, h, out) {
   if (dl < 64) { if (h < 1.4) out.lerp(COL.sand, smooth(1.4, 0.3, h)); if (h < -0.8) out.lerp(COL.mud, smooth(-0.8, -3, h)); }
   const dq = dist(x, z, QUARRY.x, QUARRY.z);
   if (dq < 50) out.lerp(COL.quarry, smooth(50, 30, dq));
-  const dcity = dist(x, z, CITY.x, CITY.z);
-  if (dcity < CITY.r + 10) cityColor(x - CITY.x, z - CITY.z, dcity, out);
+  if (Math.abs(x - CITY.x) < 210 && Math.abs(z - CITY.z) < 210) cityColor(x - CITY.x, z - CITY.z, out);
   out.multiplyScalar(0.92 + hash(Math.floor(x * 0.5), Math.floor(z * 0.5)) * 0.12);
   return out;
 }
 
-const CC = { cobble: C(0x6e695f), cobble2: C(0x5f5b53), plaza: C(0x8a8274), avenue: C(0x7c7568), park: C(0x5a8f36), yard: C(0x7d6a4c), under: C(0x45423c), keep: C(0x777268) };
-/** Valcrest's streets as city-local segments with their half-widths (from STREETS in data.js). */
-const STREET_SEGS = STREETS.E.map((e) => { const [a, b] = e, A = STREETS.N[a], B = STREETS.N[b]; return { ax: A[0], az: A[1], bx: B[0], bz: B[1], hw: STREETS.width(e) }; });
-function segD(px, pz, s) {
-  const dx = s.bx - s.ax, dz = s.bz - s.az;
-  const t = Math.max(0, Math.min(1, ((px - s.ax) * dx + (pz - s.az) * dz) / (dx * dx + dz * dz)));
-  return Math.hypot(px - s.ax - dx * t, pz - s.az - dz * t);
-}
-/** How far a city-local point is inside the nearest street (positive = on the street). */
-function onStreet(lx, lz) { let best = -1e9; for (const sg of STREET_SEGS) best = Math.max(best, sg.hw - segD(lx, lz, sg)); return best; }
-const DL = (d) => DISTRICTS[d];
-function cityColor(lx, lz, d, out) {
-  const k = smooth(CITY.r + 6, CITY.r - 2, d);
+const CC = { cobble: C(0x55504a), cobble2: C(0x4a4640), earth: C(0x54493a), garden: C(0x46652e), upper: C(0x66625a), plaza: C(0x9a9284), under: C(0x45423c) };
+/** Ground colour inside Valcrest (the streets themselves are paved strips drawn on top). */
+function cityColor(lx, lz, out) {
+  const k = smooth(8, -3, wallSD(lx, lz));
   if (k <= 0) return;
   const c = new THREE.Color();
-  // cobbles with a coarse checker so the stone reads as paving; streets in smoother, paler flagstones
   c.copy(((Math.floor(lx / 2.6) + Math.floor(lz / 2.6)) & 1) ? CC.cobble : CC.cobble2);
-  const st = onStreet(lx, lz);
-  if (st > 0) c.copy(CC.avenue).multiplyScalar(st < 0.7 ? 0.86 : 1);
-  const dp = Math.hypot(lx, lz);
-  if (dp < 36) c.copy(CC.plaza).multiplyScalar(dp > 34 || (dp > 5.5 && dp < 6.5) || (dp > 17.5 && dp < 18.5) ? 0.82 : 1);
-  const [gx, gz] = DL('garden'); if (Math.hypot(lx - gx, lz - gz) < 15) c.copy(CC.park);
-  const [yx, yz] = DL('yard'); if (lx > yx - 10 && lx < yx + 10 && lz > yz - 7 && lz < yz + 6) c.copy(CC.yard);
-  const [ux, uz] = DL('undercroft'); if (Math.hypot(lx - ux, lz - uz) < 10.5) c.copy(CC.under);
-  const [kx, kz] = DL('keep'); if (Math.hypot(lx - kx, lz - kz) < 18) c.copy(CC.keep);
+  const lvl = levelOf(lx, lz);
+  if (lvl === 'up') c.lerp(CC.upper, 0.3);
+  // the middles of blocks are yards and little gardens
+  const sd = streetEdgeDist(lx, lz);
+  if (sd > 6) c.lerp(fbm(lx * 0.2, lz * 0.2) > 0.5 ? CC.garden : CC.earth, smooth(6, 9, sd) * 0.8);
+  const [px, pz] = DISTRICTS.plaza;
+  if (Math.hypot(lx - px, lz - pz) < 31) c.copy(CC.plaza);
+  const [ux, uz] = DISTRICTS.undercroft; if (Math.hypot(lx - ux, lz - uz) < 10.5) c.copy(CC.under);
+  const [gx, gz] = DISTRICTS.garden; if (Math.hypot(lx - gx, lz - gz) < 13) c.copy(CC.garden);
   out.lerp(c, k);
 }
-
 // ---------- instanced box collector ----------
 const BOXLIST = [];
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _e = new THREE.Euler();
@@ -199,14 +191,16 @@ function building(x, z, w, d, h, rot, o = {}) {
   box(cx, by + (h + 2) / 2, cz, w, h + 2, d, wall, rot);
   // stone foundation
   box(cx, y0 + 0.3, cz, w + 0.3, 0.6, d + 0.3, 0x777068, rot);
-  // corner posts and beams
-  for (const [lx, lz] of [[-w / 2, -d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [w / 2, d / 2]]) {
-    const [px, pz] = f(lx, lz); box(px, y0 + h / 2, pz, 0.45, h, 0.45, beam, rot);
-  }
-  for (const s of [-1, 1]) {
-    let [px, pz] = f(0, s * d / 2); box(px, y0 + h * 0.55, pz, w, 0.3, 0.5, beam, rot);
-    [px, pz] = f(s * w / 2, 0); box(px, y0 + h * 0.55, pz, 0.5, 0.3, d, beam, rot);
-    [px, pz] = f(0, s * d / 2); box(px, y0 + h - 0.1, pz, w, 0.3, 0.5, beam, rot);
+  // corner posts and beams (timber framing; stone manors and warehouses are plain)
+  if (!o.plain) {
+    for (const [lx, lz] of [[-w / 2, -d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [w / 2, d / 2]]) {
+      const [px, pz] = f(lx, lz); box(px, y0 + h / 2, pz, 0.45, h, 0.45, beam, rot);
+    }
+    for (const s of [-1, 1]) {
+      let [px, pz] = f(0, s * d / 2); box(px, y0 + h * 0.55, pz, w, 0.3, 0.5, beam, rot);
+      [px, pz] = f(s * w / 2, 0); box(px, y0 + h * 0.55, pz, 0.5, 0.3, d, beam, rot);
+      [px, pz] = f(0, s * d / 2); box(px, y0 + h - 0.1, pz, w, 0.3, 0.5, beam, rot);
+    }
   }
   // door
   [cx, cz] = f(0, d / 2 + 0.05); box(cx, y0 + 1.2, cz, 1.6, 2.4, 0.25, 0x3a2414, rot);
@@ -217,7 +211,7 @@ function building(x, z, w, d, h, rot, o = {}) {
   const rh = o.roofH ?? Math.min(w, d) * 0.55;
   staticMesh(o.ridgeX ? gableGeo(d + 1.2, w + 1.4, rh) : gableGeo(w + 1.4, d + 1.2, rh), roof, x, y0 + h, z, rot + (o.ridgeX ? Math.PI / 2 : 0), { double: true });
   // chimney
-  if (o.chimney) { const [px, pz] = f(w / 4, -d / 4); box(px, y0 + h + rh * 0.6, pz, 0.9, rh * 1.2, 0.9, 0x6a625a, rot); smokeSources.push({ x: px, y: y0 + h + rh * 1.2 + 0.1, z: pz, chimney: true }); }
+  if (o.chimney) { const [px, pz] = f(w / 4, -d / 4); box(px, y0 + h + rh * 0.6, pz, 0.9, rh * 1.2, 0.9, 0x6a625a, rot); if (o.smoke !== false) smokeSources.push({ x: px, y: y0 + h + rh * 1.2 + 0.1, z: pz, chimney: true }); }
   FOOTPRINTS.push([x + OFF.x, z + OFF.z, w, d, rot]);
   const q = rot / (Math.PI / 2);
   if (Math.abs(q - Math.round(q)) < 0.02) {
@@ -298,22 +292,22 @@ function cart(x, z, rot) {
 
 // ---------- vegetation ----------
 const vegTiles = [];
-const SUNMILL = [232, 238], SCOUTCAMP = [604, -262];
+const SUNMILL = [WILDS.sunmeadow[0] + 18, WILDS.sunmeadow[1] + 16], SCOUTCAMP = [WILDS.ironreach[0] + 12, WILDS.ironreach[1] - 10];
 function placeVegetation() {
   const pines = [], oaks = [], rocks = [], bushes = [];
   const rnd = (() => { let s = 1337; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; })();
   const W = WILDS, at = (k) => W[k];
   const keepClear = [
     [0, 0, 58], [...zp('farms', 125, 40), 62], [...CAMP, 30], [LAKE.x, LAKE.z, 64], [QUARRY.x, QUARRY.z, 52], [...HIDE, 34], [...zp('quarry', 118, -112), 16],
-    [...zp('lake', -15, 115), 14], [CITY.x, CITY.z, CITY.r + 22], [...at('thornwick'), 30], [...at('stones'), 18], [...at('watchtower'), 14], [...SUNMILL, 16], [...SCOUTCAMP, 18],
+    [...zp('lake', -15, 115), 14], [...at('thornwick'), 30], [...at('pass'), 26], [...at('stones'), 18], [...at('watchtower'), 14], [...SUNMILL, 16], [...SCOUTCAMP, 18],
   ];
-  const blocked = (x, z) => roadDist(x, z) < 6 || keepClear.some(([cx, cz, r]) => dist(x, z, cx, cz) < r);
+  const blocked = (x, z) => roadDist(x, z) < 6 || keepClear.some(([cx, cz, r]) => dist(x, z, cx, cz) < r) || wallSD(x - CITY.x, z - CITY.z) < 22 || cityWaterSD(x, z) < 4;
   for (let gx = X0 + 6; gx <= X0 + SIZE_X - 6; gx += 4.5) for (let gz = Z0 + 6; gz <= Z0 + SIZE_Z - 6; gz += 4.5) {
     const x = gx + (rnd() - 0.5) * 4, z = gz + (rnd() - 0.5) * 4;
     if (blocked(x, z)) continue;
     const dg = dist(x, z, WOOD[0], WOOD[1]), dh = dist(x, z, HIDE[0], HIDE[1]);
     const dp = dist(x, z, at('pinewatch')[0], at('pinewatch')[1]), dd = dist(x, z, at('downs')[0], at('downs')[1]);
-    const de = dist(x, z, at('eastreach')[0], at('eastreach')[1]), df = dist(x, z, at('fenwick')[0], at('fenwick')[1]), dm = dist(x, z, at('sunmeadow')[0], at('sunmeadow')[1]);
+    const de = dist(x, z, at('ironreach')[0], at('ironreach')[1]), df = dist(x, z, at('fenwick')[0], at('fenwick')[1]), dm = dist(x, z, at('sunmeadow')[0], at('sunmeadow')[1]);
     let dens = 0.035 + (fbm(x * 0.015 + 100, z * 0.015) > 0.58 ? 0.25 : 0);
     let pineChance = 0.3, rockK = 0.02, bushK = 0.04;
     if (dg < 115) { dens = Math.max(dens, 0.3 * smooth(115, 70, dg) + 0.04); pineChance = 0.65; }
@@ -585,7 +579,7 @@ function buildMapCanvas(pines, oaks) {
   {
     const rw = Math.round(W / 2), rh = Math.round(H / 2), hi = document.createElement('canvas'); hi.width = rw; hi.height = rh;
     const hctx = hi.getContext('2d'), img = hctx.createImageData(rw, rh), st = SIZE_X / rw;
-    const water = (x, z, h) => h < WATER_Y - 0.05 && dist(x, z, LAKE.x, LAKE.z) < LAKE.r + 8;
+    const water = (x, z, h) => h < WATER_Y - 0.05 && (dist(x, z, LAKE.x, LAKE.z) < LAKE.r + 8 || cityWaterSD(x, z) < 6);
     for (let j = 0; j < rh; j++) for (let i = 0; i < rw; i++) {
       const x = X0 + (i + 0.5) * st, z = Z0 + (j + 0.5) * st;
       const h = heightAt(x, z), hx = heightAt(x + st, z), hz = heightAt(x, z + st);
@@ -732,11 +726,11 @@ function stall(lx, lz, ang, awning) {
   addCircle(x, z, 1.7);
 }
 function cityHouse(lx, lz, w, d, h, rot, o = {}) {
-  const [x, z] = cp(lx, lz);
+  const [x, z] = o.world ? [lx, lz] : cp(lx, lz);
   const walls = [0xe8dcc0, 0xd8c8a8, 0xc8b898, 0xe0d0b8, 0xd0c4b0, 0xb8a890];
   const roofs = [SLATE, 0x6a3a2a, 0x4a5a6a, 0x7a4a2a, 0x3a4a5a];
   const i = Math.abs(Math.round(lx * 7 + lz * 3));
-  const y0 = building(x, z, w, d, h, rot, { wall: o.wall ?? walls[i % walls.length], roof: o.roof ?? roofs[i % roofs.length], chimney: o.chimney ?? (i % 3 !== 0), roofH: o.roofH });
+  const y0 = building(x, z, w, d, h, rot, { wall: o.wall ?? walls[i % walls.length], roof: o.roof ?? roofs[i % roofs.length], chimney: o.chimney ?? (i % 3 !== 0), roofH: o.roofH, ridgeX: o.ridgeX, smoke: o.smoke });
   // upper storey window row and flower boxes for the two-storey look
   const f = frame(x, z, rot);
   for (const wx of [-w / 4, w / 4]) {
@@ -774,120 +768,16 @@ function brazier(x, z) {
   addCircle(x, z, 0.6);
 }
 
-// Districts the procedural houses keep clear of (city-local circles: x, z, radius).
-const CITY_CLEAR = () => [
-  [0, 0, 40], [DL('cathedral')[0] - 4, DL('cathedral')[1], 24], [...DL('spire'), 15], [...DL('keep'), 31], [...DL('garden'), 19], [...DL('undercroft'), 16],
-  [...DL('tavern'), 15], [DL('tavern')[0] - 12, DL('tavern')[1], 8], [...DL('yard'), 17], [DL('yard')[0] - 6, DL('yard')[1] + 13, 9], [...DL('gate'), 16], [...DL('avenue'), 17],
-];
-/**
- * Fill Valcrest with houses: walk every street, and every 10-13 yards try a house on each side,
- * facing the street. A house is kept only if it stays inside the walls, clear of the districts,
- * clear of every street, and clear of the houses already placed.
- */
-function buildCityHouses() {
-  const rnd = (() => { let sd = 777; return () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; }; })();
-  const clear = CITY_CLEAR(), placed = [];
-  let lampToggle = 0;
-  for (const sg of STREET_SEGS) {
-    const dx = sg.bx - sg.ax, dz = sg.bz - sg.az, L = Math.hypot(dx, dz); if (L < 14) continue;
-    const ux = dx / L, uz = dz / L, nx = -uz, nz = ux;
-    for (let t = 7 + rnd() * 4; t < L - 7; t += 10 + rnd() * 3) {
-      for (const side of [-1, 1]) {
-        const w = 7 + rnd() * 3, d = 6 + rnd() * 2, h = 4.4 + rnd() * 2, off = sg.hw + 1.4 + d / 2;
-        const cx = sg.ax + ux * t + nx * side * off, cz = sg.az + uz * t + nz * side * off;
-        const R = Math.hypot(w, d) / 2;
-        if (Math.hypot(cx, cz) + R > CITY.r - 5) continue;
-        if (clear.some(([x, z, r]) => Math.hypot(cx - x, cz - z) < r + R * 0.6)) continue;
-        if (STREET_SEGS.some(o => o !== sg && segD(cx, cz, o) < o.hw + R * 0.85)) continue;
-        if (placed.some(([x, z, r]) => Math.hypot(cx - x, cz - z) < r + R + 1.2)) continue;
-        // door faces the street
-        const rot = Math.atan2(-nx * side, -nz * side);
-        // snap almost-square angles so most houses get exact box collision
-        const q = rot / (Math.PI / 2), rr = Math.abs(q - Math.round(q)) < 0.08 ? Math.round(q) * Math.PI / 2 : rot;
-        placed.push([cx, cz, R]);
-        cityHouse(cx, cz, w, d, h, rr, { chimney: rnd() < 0.55, sign: rnd() < 0.12 ? [0xc87a3a, 0x8a5ac8, 0x9aa4b0, 0x3a8a5a][Math.floor(rnd() * 4)] : undefined });
-      }
-      // a lamp now and then on alternating sides
-      if (++lampToggle % 3 === 0) {
-        const side = lampToggle % 2 ? 1 : -1, lx = sg.ax + ux * t + nx * side * (sg.hw + 0.7), lz = sg.az + uz * t + nz * side * (sg.hw + 0.7);
-        if (Math.hypot(lx, lz) > 38 && Math.hypot(lx, lz) < CITY.r - 4) { const [x, z] = cp(lx, lz); lampPost(x, z); }
-      }
-    }
-  }
-  // then fill the blocks between streets: each house turned to face its nearest street
-  for (let gx = -CITY.r; gx <= CITY.r; gx += 9.5) for (let gz = -CITY.r; gz <= CITY.r; gz += 9.5) {
-    const cx = gx + (rnd() - 0.5) * 3, cz = gz + (rnd() - 0.5) * 3;
-    const w = 7 + rnd() * 3, d = 6 + rnd() * 2, h = 4.8 + rnd() * 2.4, R = Math.hypot(w, d) / 2;
-    if (Math.hypot(cx, cz) + R > CITY.r - 5) continue;
-    if (clear.some(([x, z, r]) => Math.hypot(cx - x, cz - z) < r + R * 0.6)) continue;
-    let near = null, nd = 1e9;
-    for (const o of STREET_SEGS) { const dd = segD(cx, cz, o) - o.hw; if (dd < nd) { nd = dd; near = o; } }
-    if (nd < R * 0.85 + 1) continue;
-    if (placed.some(([x, z, r]) => Math.hypot(cx - x, cz - z) < r + R + 1.0)) continue;
-    // face the nearest street, squared to its direction
-    const dx = near.bx - near.ax, dz = near.bz - near.az, L = Math.hypot(dx, dz), ux = dx / L, uz = dz / L;
-    const t = Math.max(0, Math.min(L, (cx - near.ax) * ux + (cz - near.az) * uz)), px = near.ax + ux * t - cx, pz = near.az + uz * t - cz;
-    const side = (px * -uz + pz * ux) > 0 ? 1 : -1;
-    const rot = Math.atan2(-uz * side, ux * side), q = rot / (Math.PI / 2), rr = Math.abs(q - Math.round(q)) < 0.08 ? Math.round(q) * Math.PI / 2 : rot;
-    placed.push([cx, cz, R]);
-    cityHouse(cx, cz, w, d, h, rr, { chimney: rnd() < 0.6 });
-  }
-  world.cityHouses = placed.length;
-}
-
+// ======================================================================
+// Valcrest: walls, terraces, streets, blocks, harbour (the plan itself is in sim/cityplan.js)
+// ======================================================================
 function buildCity() {
-  const G0 = CITY.ground, R = CITY.r;
-  const wy = G0 - 1, WH = 11;
-  const gateHalf = 4.6, gateA = Math.PI / 2; // gate faces south (+z)
-  // ---- curtain wall ----
-  const SEG = 96;
-  for (let i = 0; i < SEG; i++) {
-    const a0 = i / SEG * Math.PI * 2, a1 = (i + 1) / SEG * Math.PI * 2, am = (a0 + a1) / 2;
-    const x0 = Math.cos(a0) * R, z0 = Math.sin(a0) * R, x1 = Math.cos(a1) * R, z1 = Math.sin(a1) * R;
-    const mx = Math.cos(am) * R, mz = Math.sin(am) * R;
-    if (Math.abs(mx) < gateHalf + 3.5 && mz > 0) continue; // the gatehouse fills this gap
-    const len = Math.hypot(x1 - x0, z1 - z0) + 0.4, ang = Math.atan2(x1 - x0, z1 - z0);
-    const [wx, wz] = cp(mx, mz);
-    box(wx, wy + WH / 2, wz, 2.8, WH, len, STONE, ang);
-    // walkway ledge + merlons on the outer edge
-    const [ox, oz] = cp(Math.cos(am) * (R + 1.0), Math.sin(am) * (R + 1.0));
-    for (let k = 0; k < 4; k++) {
-      const t = (k + 0.5) / 4, px = x0 + (x1 - x0) * t + Math.cos(am) * 1.1, pz = z0 + (z1 - z0) * t + Math.sin(am) * 1.1;
-      const [qx, qz] = cp(px, pz); box(qx, wy + WH + 0.5, qz, 0.6, 1.0, 1.0, STONE, ang);
-    }
-    box(ox, wy + 1, oz, 1.4, 2, len, STONE_D, ang); // plinth
-    // collision every ~1.8 units
-    const n = Math.ceil(len / 1.8);
-    for (let k = 0; k <= n; k++) { const t = k / n; const [cx, cz] = cp(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t); addCircle(cx, cz, 1.6); }
-    if (i % 4 === 0) {
-      const ta = a0, tx = Math.cos(ta) * R, tz = Math.sin(ta) * R;
-      if (!(Math.abs(tx) < 16 && tz > 0)) { const [px, pz] = cp(tx, tz); roundTower(px, pz, 3.3, 15, SLATE, { y: G0 }); }
-    }
-  }
-  // ---- gatehouse ----
-  for (const s of [-1, 1]) {
-    const [tx, tz] = cp(s * 7.6, R);
-    box(tx, wy + 8.5, tz, 6, 17, 6, STONE);
-    box(tx, wy + 17.4, tz, 6.6, 0.8, 6.6, STONE_D);
-    crenellate(tx - 3, tz + 3.1, tx + 3, tz + 3.1, wy + 18.2, 4); crenellate(tx - 3, tz - 3.1, tx + 3, tz - 3.1, wy + 18.2, 4);
-    crenellate(tx - 3.1, tz - 3, tx - 3.1, tz + 3, wy + 18.2, 4); crenellate(tx + 3.1, tz - 3, tx + 3.1, tz + 3, wy + 18.2, 4);
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(4.2, 6, 4), lambert(SLATE, { flatShading: true })); roof.position.set(tx, wy + 21.5, tz); roof.rotation.y = Math.PI / 4; roof.castShadow = true; scene.add(roof);
-    glow(tx, wy + 12, tz + 3.02, 0.6, 1.4, 0.1, 0xffd890);
-    addBox(tx, tz, 6, 6);
-    banner(tx, wy + 15.5, tz + 3.1, 0, 2.2, 6);
-    brazier(tx - s * 3.6, tz + 5);
-  }
-  {
-    const [gx, gz] = cp(0, R);
-    box(gx, wy + 14.2, gz, 9.4, 5.6, 5.4, STONE);          // lintel over the arch
-    box(gx, wy + 11.2, gz, 9.4, 0.5, 5.6, STONE_D);
-    crenellate(gx - 4.6, gz + 2.8, gx + 4.6, gz + 2.8, wy + 17.5, 5);
-    for (let k = -3; k <= 3; k++) box(gx + k * 1.2, wy + 10.4, gz, 0.14, 1.6, 0.14, 0x2a2a2a); // raised portcullis teeth
-    box(gx, wy + 11.2, gz + 2.75, 3, 1.2, 0.1, 0xd8b44a); // crest plaque
-  }
+  buildCityWall();
+  buildStreets();
+  // the plaza: fountain, two rings of stalls, trees and benches
   // fountain with statue
   {
-    const [fx, fz] = cp(0, 0), y = heightAt(fx, fz);
+    const [fx, fz] = cd('plaza', 0, 0), y = heightAt(fx, fz);
     for (let i = 0; i < 18; i++) { const a = i / 18 * Math.PI * 2; box(fx + Math.cos(a) * 4.6, y + 0.45, fz + Math.sin(a) * 4.6, 1.7, 0.9, 0.7, STONE, -a + Math.PI / 2); }
     const water = new THREE.Mesh(new THREE.CircleGeometry(4.3, 32), new THREE.MeshLambertMaterial({ color: 0x3a8ab0, emissive: 0x0a2a3a, transparent: true, opacity: 0.85 }));
     water.rotation.x = -Math.PI / 2; water.position.set(fx, y + 0.65, fz); scene.add(water);
@@ -898,13 +788,18 @@ function buildCity() {
     addCircle(fx, fz, 5.1);
     cityFx.statueAt = { x: fx, y: y + 3.8, z: fz };
   }
-  // market stalls ring the fountain
-  const AWN = [0xb03a2a, 0x2a5a9a, 0xd8a030, 0x3a7a3a, 0x8a3a8a, 0xd86a2a, 0x2a7a7a, 0xa02a4a];
-  [28, 62, 118, 152, 208, 242, 298, 332].forEach((deg, i) => {
-    const a = deg * Math.PI / 180, r = 10.5;
-    stall(Math.cos(a) * r, Math.sin(a) * r, Math.atan2(Math.cos(a), Math.sin(a)), AWN[i]);
-  });
-  cityFx.pigeonsSpot = cp(0, 0);
+  {
+    const [px, pz] = DISTRICTS.plaza;
+    const AWN = [0xb03a2a, 0x2a5a9a, 0xd8a030, 0x3a7a3a, 0x8a3a8a, 0xd86a2a, 0x2a7a7a, 0xa02a4a];
+    [28, 62, 118, 152, 208, 242, 298, 332].forEach((deg, i) => { const a = deg * Math.PI / 180; stall(px + Math.cos(a) * 10.5, pz + Math.sin(a) * 10.5, Math.atan2(Math.cos(a), Math.sin(a)), AWN[i]); });
+    for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2 + 0.2; stall(px + Math.cos(a) * 18, pz + Math.sin(a) * 18, Math.atan2(Math.cos(a), Math.sin(a)), AWN[(i + 3) % 8]); }
+    for (let i = 0; i < 8; i++) {
+      const a = (i + 0.5) / 8 * Math.PI * 2 + 0.2, [x, z] = cp(px + Math.cos(a) * 24.5, pz + Math.sin(a) * 24.5);
+      parkTree(x, z, 0.7); const [bx2, bz2] = cp(px + Math.cos(a + 0.14) * 22.5, pz + Math.sin(a + 0.14) * 22.5); bench(bx2, bz2, -a);
+      const [lx, lz] = cp(px + Math.cos(a - 0.2) * 27, pz + Math.sin(a - 0.2) * 27); lampPost(lx, lz);
+    }
+    cityFx.pigeonsSpot = cd('plaza', 0, 0);
+  }
   // ---- Cathedral of the Dawn (east) ----
   {
     const [hx, hz] = cd('cathedral', 42, 0);
@@ -1002,7 +897,7 @@ function buildCity() {
       if (i % 2 === 0) { box(x, y + 2.6, z, 0.9, 3.4, 0.9, 0x6a645a); }
       addCircle(x, z, 1.2);
     }
-    for (const [lx, lz, s] of [[-30, -24, 1], [-29, -25, 0.8], [-21, -33, 1.1], [-24, -35, 0.9], [-32, -31, 1], [-20, -24, 0.8]]) { const [x, z] = cd('undercroft', lx, lz); crate(x, z, s, 0x5a4a32, lx); addCircle(x, z, 0.6 * s); }
+    for (const [lx, lz, s] of [[-30, -24, 1], [-29, -25, 0.8], [-21, -33, 1.1], [-24, -35, 0.9], [-32, -31, 1], [-31, -33, 0.8]]) { const [x, z] = cd('undercroft', lx, lz); crate(x, z, s, 0x5a4a32, lx); addCircle(x, z, 0.6 * s); }
     for (const [lx, lz] of [[-31, -27], [-22, -31]]) { const [x, z] = cd('undercroft', lx, lz); meshAdd(new THREE.CylinderGeometry(0.5, 0.55, 1.2, 8), 0x5a3e26, x, heightAt(x, z) + 0.6, z); addCircle(x, z, 0.6); }
     const [lx, lz] = cd('undercroft', -26, -36); glow(lx, heightAt(lx, lz) + 2.2, lz, 0.3, 0.45, 0.3, 0xffb050);
   }
@@ -1018,39 +913,419 @@ function buildCity() {
     for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; box(px + Math.cos(a) * 2.8, y + 0.2, pz + Math.sin(a) * 2.8, 1.5, 0.4, 0.6, STONE, -a + Math.PI / 2); }
     addCircle(px, pz, 3);
   }
-  // ---- the bigger plaza: a second ring of stalls, trees and benches, lamps at the edge ----
-  {
-    const AWN2 = [0x2a5a9a, 0xd8a030, 0xb03a2a, 0x3a7a3a, 0x8a3a8a, 0xd86a2a, 0x2a7a7a, 0xa02a4a];
-    for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; stall(Math.cos(a) * 21, Math.sin(a) * 21, Math.atan2(Math.cos(a), Math.sin(a)), AWN2[i]); }
-    for (let i = 0; i < 8; i++) {
-      const a = (i + 0.5) / 8 * Math.PI * 2, [x, z] = cp(Math.cos(a) * 27, Math.sin(a) * 27);
-      parkTree(x, z, 0.75); const [bx2, bz2] = cp(Math.cos(a + 0.12) * 24, Math.sin(a + 0.12) * 24); bench(bx2, bz2, -a);
-      const [lx, lz] = cp(Math.cos(a) * 36.5, Math.sin(a) * 36.5); lampPost(lx, lz);
+  buildTerraceWalls();
+  buildHarbour();
+  buildBlocks();
+  // lamps along the main streets
+  let side = 1;
+  for (const sg of STREET_SEGS) {
+    if (sg.hw < 3.3 || sg.bridge) continue;
+    const L = Math.hypot(sg.bx - sg.ax, sg.bz - sg.az), ux = (sg.bx - sg.ax) / L, uz = (sg.bz - sg.az) / L;
+    for (let t = 6; t < L - 4; t += 17) { side = -side; const [x, z] = cp(sg.ax + ux * t - uz * side * (sg.hw - 0.4), sg.az + uz * t + ux * side * (sg.hw - 0.4)); lampPost(x, z); }
+  }
+}
+
+// ---------------- the city wall, its towers and the South Gate ----------------
+function buildCityWall() {
+  const WH = 13, orient = Math.sign(WALL.reduce((a, [x, z], i) => { const [x2, z2] = WALL[(i + 1) % WALL.length]; return a + (x * z2 - x2 * z); }, 0));
+  for (let i = 0; i < WALL.length; i++) {
+    const [ax, az] = WALL[i], [bx, bz] = WALL[(i + 1) % WALL.length], L = Math.hypot(bx - ax, bz - az);
+    const ux = (bx - ax) / L, uz = (bz - az) / L, nx = uz * orient, nz = -ux * orient; // outward
+    const n = Math.ceil(L / 6), ang = Math.atan2(ux, uz);
+    for (let k = 0; k < n; k++) {
+      const t0 = k / n * L, t1 = (k + 1) / n * L, mx = ax + ux * (t0 + t1) / 2, mz = az + uz * (t0 + t1) / 2;
+      if (harbourSD(mx, mz) < 4) continue; // the water gate
+      if (Math.abs(mx - GATE[0]) < 7 && Math.abs(mz - GATE[1]) < 5) continue; // the gatehouse
+      const [wx, wz] = cp(mx, mz);
+      const base = Math.min(...[[ax + ux * t0, az + uz * t0], [ax + ux * t1, az + uz * t1], [mx, mz]].map(([x, z]) => groundHeight(...cp(x, z)))) - 1.5;
+      const len = t1 - t0 + 0.3;
+      box(wx, base + WH / 2, wz, 3, WH, len, STONE, ang);
+      box(wx + nx * 1.2, base + 1.4, wz + nz * 1.2, 1.4, 2.8, len, STONE_D, ang); // plinth
+      for (let m = 0; m < 3; m++) { const t = t0 + (m + 0.5) / 3 * (t1 - t0); const [qx, qz] = cp(ax + ux * t + nx * 1.15, az + uz * t + nz * 1.15); box(qx, base + WH + 0.5, qz, 0.7, 1.0, 1.0, STONE, ang); }
+      for (let c = 0; c <= 3; c++) { const t = t0 + c / 3 * (t1 - t0); const [cx, cz] = cp(ax + ux * t, az + uz * t); addCircle(cx, cz, 1.7); }
+    }
+    // towers at the corners and every ~55 yards
+    const nt = Math.max(1, Math.round(L / 55));
+    for (let k = 0; k < nt; k++) {
+      const t = k / nt * L, tx = ax + ux * t, tz = az + uz * t;
+      if (harbourSD(tx, tz) < 6 || (Math.abs(tx - GATE[0]) < 16 && Math.abs(tz - GATE[1]) < 6)) continue;
+      const [px, pz] = cp(tx, tz); roundTower(px, pz, 4.2, 17, SLATE, { y: groundHeight(px, pz) });
     }
   }
-  // ---- the main avenue: lamps and banners from the gate to the plaza ----
-  for (let lz = 160; lz >= 42; lz -= 13) for (const s of [-1, 1]) { if (lz > 110 && lz < 130) continue; const [x, z] = cp(s * 7.6, lz); lampPost(x, z); } // (the forge stands at 121)
-  for (const lz of [146, 100, 58]) for (const s of [-1, 1]) { const [x, z] = cp(s * 8.2, lz); bannerPole(x, z, 0); }
-  // ---- houses along every street, and street lamps ----
-  buildCityHouses();
+  // big towers wherever the wall meets the water (the water gate, and where the walls reach the sea)
+  for (let i = 0; i < WALL.length; i++) {
+    const [ax, az] = WALL[i], [bx, bz] = WALL[(i + 1) % WALL.length], L = Math.hypot(bx - ax, bz - az);
+    let prev = harbourSD(ax, az) < 4;
+    for (let t = 2; t <= L; t += 2) {
+      const x = ax + (bx - ax) * t / L, z = az + (bz - az) * t / L, wet = harbourSD(x, z) < 4;
+      if (wet !== prev) { const bt = wet ? t - 4 : t + 2, [px, pz] = cp(ax + (bx - ax) * bt / L, az + (bz - az) * bt / L); roundTower(px, pz, 5.5, 21, SLATE, { y: Math.max(1, groundHeight(px, pz)) }); }
+      prev = wet;
+    }
+  }
+  // the gatehouse
+  const [gx0, gz0] = cp(GATE[0], GATE[1]), wy = groundHeight(gx0, gz0) - 1;
+  for (const s of [-1, 1]) {
+    const [tx, tz] = cp(GATE[0] + s * 7.6, GATE[1]);
+    box(tx, wy + 8.5, tz, 6, 17, 6, STONE);
+    box(tx, wy + 17.4, tz, 6.6, 0.8, 6.6, STONE_D);
+    crenellate(tx - 3, tz + 3.1, tx + 3, tz + 3.1, wy + 18.2, 4); crenellate(tx - 3, tz - 3.1, tx + 3, tz - 3.1, wy + 18.2, 4);
+    crenellate(tx - 3.1, tz - 3, tx - 3.1, tz + 3, wy + 18.2, 4); crenellate(tx + 3.1, tz - 3, tx + 3.1, tz + 3, wy + 18.2, 4);
+    staticMesh(new THREE.ConeGeometry(4.2, 6, 4), SLATE, tx, wy + 21.5, tz, Math.PI / 4);
+    glow(tx, wy + 12, tz + 3.02, 0.6, 1.4, 0.1, 0xffd890);
+    addBox(tx, tz, 6, 6);
+    banner(tx, wy + 15.5, tz + 3.1, 0, 2.2, 6);
+    brazier(tx - s * 3.6, tz + 5);
+  }
+  box(gx0, wy + 14.2, gz0, 9.4, 5.6, 5.4, STONE);
+  box(gx0, wy + 11.2, gz0, 9.4, 0.5, 5.6, STONE_D);
+  crenellate(gx0 - 4.6, gz0 + 2.8, gx0 + 4.6, gz0 + 2.8, wy + 17.5, 5);
+  for (let k = -3; k <= 3; k++) box(gx0 + k * 1.2, wy + 10.4, gz0, 0.14, 1.6, 0.14, 0x2a2a2a);
+  box(gx0, wy + 11.2, gz0 + 2.75, 3, 1.2, 0.1, 0xd8b44a);
+}
+
+// ---------------- paved streets: real strips on the ground, so they read clearly ----------------
+function buildStreets() {
+  const pos = [], col = [], c = new THREE.Color();
+  const tone = (hw) => (hw >= 3.3 ? 0xd0bf9c : hw >= 2.9 ? 0xbcb4a2 : 0xb4a68c);
+  const vtx = (lx, lz, lift = 0.08) => { const [x, z] = cp(lx, lz); return [x, heightAt(x, z) + lift, z]; };
+  const tri = (a, b, d, hex, j) => {
+    // always face up: if the winding points down, swap two corners
+    const ny = (b[2] - a[2]) * (d[0] - a[0]) - (b[0] - a[0]) * (d[2] - a[2]);
+    if (ny < 0) [b, d] = [d, b];
+    for (const v of [a, b, d]) { pos.push(...v); c.setHex(hex).multiplyScalar(0.9 + hash(Math.floor(v[0] * 0.7) + j, Math.floor(v[2] * 0.7)) * 0.2); col.push(c.r, c.g, c.b); } };
+  for (const sg of STREET_SEGS) {
+    if (sg.bridge) continue;
+    const L = Math.hypot(sg.bx - sg.ax, sg.bz - sg.az), ux = (sg.bx - sg.ax) / L, uz = (sg.bz - sg.az) / L, nx = -uz, nz = ux, n = Math.max(1, Math.ceil(L / 2));
+    const hex = tone(sg.hw);
+    for (let k = 0; k < n; k++) {
+      const t0 = k / n * L, t1 = (k + 1) / n * L;
+      const p = (t, s) => vtx(sg.ax + ux * t + nx * s * sg.hw, sg.az + uz * t + nz * s * sg.hw);
+      const a = p(t0, -1), b = p(t0, 1), d = p(t1, -1), e = p(t1, 1);
+      tri(a, d, b, hex, k); tri(b, d, e, hex, k);
+      // darker gutter stones along both edges
+      const g = (t, s, w) => vtx(sg.ax + ux * t + nx * s * w, sg.az + uz * t + nz * s * w, 0.09);
+      for (const s of [-1, 1]) { const a2 = g(t0, s, sg.hw - 0.35), b2 = g(t0, s, sg.hw), d2 = g(t1, s, sg.hw - 0.35), e2 = g(t1, s, sg.hw); tri(a2, d2, b2, 0x5a544a, 1); tri(b2, d2, e2, 0x5a544a, 1); }
+    }
+  }
+  // round junctions where streets meet, and the plaza's paving
+  const junction = new Map();
+  for (const sg of STREET_SEGS) for (const [k, x, z] of [[sg.a, sg.ax, sg.az], [sg.b, sg.bx, sg.bz]]) junction.set(k, { x, z, r: Math.max(junction.get(k)?.r || 0, sg.hw) });
+  const disc = (x, z, r, hex, seg, lift) => { const ctr = vtx(x, z, lift); for (let i = 0; i < seg; i++) { const a0 = i / seg * Math.PI * 2, a1 = (i + 1) / seg * Math.PI * 2; tri(ctr, vtx(x + Math.cos(a1) * r, z + Math.sin(a1) * r, lift), vtx(x + Math.cos(a0) * r, z + Math.sin(a0) * r, lift), hex, i); } };
+  for (const [, j] of junction) disc(j.x, j.z, j.r, tone(j.r), 10, 0.085);
+  const [px, pz] = DISTRICTS.plaza;
+  for (let r = 30; r > 2; r -= 4) disc(px, pz, r, r % 8 === 2 ? 0xb8ac94 : 0xa89c86, 40, 0.07 + (30 - r) * 0.001);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals();
+  const mat = texturize(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 'rock');
+  const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true; scene.add(mesh);
+}
+
+// ---------------- retaining walls between the terraces ----------------
+function buildTerraceWalls() {
+  for (const [T, top, bot] of [[UPPER, LEVEL.up, LEVEL.mid], [MIDDLE, LEVEL.mid, LEVEL.low]]) {
+    const n = Math.ceil(T.r * Math.PI * 2 / 1.7);
+    for (let k = 0; k < n; k++) {
+      const a = k / n * Math.PI * 2, lx = T.x + Math.cos(a) * T.r, lz = T.z + Math.sin(a) * T.r;
+      if (wallSD(lx, lz) > -3 || harbourSD(lx, lz) < 3 || streetEdgeDist(lx, lz) < 2.2) continue;
+      if (RESERVED.some(o => Math.hypot(lx - o.x, lz - o.z) < o.r + 1)) continue;
+      // only where there really is a step here
+      const hin = cityGround(T.x + Math.cos(a) * (T.r - 3), T.z + Math.sin(a) * (T.r - 3)), hout = cityGround(T.x + Math.cos(a) * (T.r + 3), T.z + Math.sin(a) * (T.r + 3));
+      if (hin - hout < 2) continue;
+      const [x, z] = cp(lx, lz), y0 = hout - 0.8, y1 = hin + 0.8;
+      box(x, (y0 + y1) / 2, z, 1.3, y1 - y0, 1.85, k % 3 ? STONE : STONE_D, -a);
+      if (k % 2 === 0) box(x + Math.cos(a) * 0.1, y1 + 0.25, z + Math.sin(a) * 0.1, 0.9, 0.5, 0.9, STONE_D, -a);
+      addCircle(x, z, 0.8);
+    }
+  }
+}
+
+// ---------------- the harbour: quays, piers, the bridge, ships, the lighthouse ----------------
+function ship(lx, lz, ang, s = 1) {
+  const [x, z] = cp(lx, lz), f = frame(x, z, ang), y = 0;
+  const at = (a, b) => f(a * s, b * s);
+  let [px, pz] = at(0, 0); box(px, y + 0.4, pz, 4.4 * s, 2.6 * s, 11 * s, 0x5a3a22, ang);
+  [px, pz] = at(0, 6.6); box(px, y + 0.7, pz, 3.0 * s, 2.2 * s, 3.2 * s, 0x5a3a22, ang); // bow
+  [px, pz] = at(0, 8.4); box(px, y + 1.3, pz, 0.3 * s, 0.3 * s, 3.4 * s, 0x6a4a2a, ang, -0.25); // bowsprit
+  [px, pz] = at(0, -5.4); box(px, y + 1.6, pz, 4.2 * s, 3.4 * s, 3.2 * s, 0x4e3220, ang); // stern castle
+  [px, pz] = at(0, 0.5); box(px, y + 1.75, pz, 3.9 * s, 0.2, 10.6 * s, 0x8a6a48, ang); // deck
+  [px, pz] = at(0, 0.8); box(px, y + 8.6, pz, 0.4 * s, 13.8 * s, 0.4 * s, 0x4a3222, ang); // mast
+  [px, pz] = at(0, 0.8); box(px, y + 13.7, pz, 7 * s, 0.25, 0.25, 0x4a3222, ang); // yard
+  [px, pz] = at(0, 1.1); box(px, y + 10.6, pz, 6.2 * s, 5.8 * s, 0.16, 0xe8e0c8, ang); // sail
+  [px, pz] = at(0, 0.8); box(px, y + 16, pz, 0.05, 0.7, 1.4, 0x23407a, ang); // pennant
+  for (let k = -2; k <= 2; k++) { const [cx, cz] = at(0, k * 3); addCircle(cx, cz, 2.4 * s); }
+}
+function buildHarbour() {
+  // quay walls all along the waterfront inside the walls
+  for (let lx = -275; lx <= 45; lx += 1.6) for (let lz = -225; lz <= 150; lz += 1.6) {
+    const w = harbourSD(lx, lz);
+    if (w < -0.8 || w > 0.8 || wallSD(lx, lz) > -1.5) continue;
+    if (RAMPS.some(r => segDist(lx, lz, r.tx, r.tz, r.bx, r.bz) < 2.6)) continue; // the slipways cut through the quay
+    const [dx, dz] = toWater(lx, lz), ang = Math.atan2(dx, dz), [x, z] = cp(lx, lz);
+    box(x, (LEVEL.quay - 4.6) / 2, z, 1.9, LEVEL.quay + 4.6, 1.7, STONE_D, ang);
+    box(x, LEVEL.quay + 0.08, z, 2.1, 0.2, 1.75, STONE, ang);
+  }
+  // piers
+  const pier = (ax, az, bx2, bz2) => {
+    const L2 = Math.hypot(bx2 - ax, bz2 - az), a = Math.atan2(bx2 - ax, bz2 - az), [mx, mz] = cp((ax + bx2) / 2, (az + bz2) / 2);
+    box(mx, 1.95, mz, 3.4, 0.4, L2, 0x8a6a48, a);
+    for (let t = 2; t < L2; t += 3.2) for (const s of [-1, 1]) {
+      const [px, pz] = cp(ax + (bx2 - ax) * t / L2 + Math.cos(a) * s * 1.5, az + (bz2 - az) * t / L2 - Math.sin(a) * s * 1.5);
+      box(px, -1.3, pz, 0.35, 6.6, 0.35, 0x4a3222);
+    }
+    const [ex, ez] = cp(bx2, bz2); box(ex, 2.6, ez, 0.5, 0.9, 0.5, 0x3a2a1a); // bollard at the end
+  };
+  const rnd = (() => { let sd = 99; return () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; }; })();
+  PIERS.forEach((p, i) => {
+    const ex = p.x - Math.cos(p.a) * p.len, ez = p.z - Math.sin(p.a) * p.len;
+    pier(p.x, p.z, ex, ez);
+    // a ship alongside every third pier, a crane and cargo at the foot of some
+    const dx = -Math.cos(p.a), dz = -Math.sin(p.a);
+    if (i % 3 === 0 && p.len > 15) for (const side of [1, -1]) {
+      const sx = p.x + dx * p.len * 0.6 - dz * side * 5.2, sz = p.z + dz * p.len * 0.6 + dx * side * 5.2;
+      if (harbourSD(sx, sz) > -4 || RAMPS.some(r => segDist(sx, sz, r.tx, r.tz, r.bx, r.bz) < 9)) continue; // keep the slipways clear
+      ship(sx, sz, Math.atan2(dx, dz) + (i % 2 ? Math.PI : 0), 0.75 + rnd() * 0.2); break;
+    }
+    if (i % 4 === 1) {
+      const [x, z] = cp(p.x - dx * 3, p.z - dz * 3), y = heightAt(x, z);
+      if (harbourSD(p.x - dx * 3, p.z - dz * 3) > 1 && streetEdgeDist(p.x - dx * 3, p.z - dz * 3) > 3) {
+        box(x, y + 3.5, z, 0.5, 7, 0.5, 0x5a3e26); box(x + dx * 1.8, y + 6.8, z + dz * 1.8, 0.35, 0.35, 4.2, 0x5a3e26, Math.atan2(dx, dz), 0.15);
+        crate(x - dz * 2, z + dx * 2, 1.1); crate(x + dz * 2.2, z - dx * 2.2, 0.9, 0x7a5a30, 0.4);
+        addCircle(x, z, 0.6);
+      }
+    }
+  });
+  // slipways: sloping stone ramps down into the water, with kerbs either side
+  const DECK_AT = (x, z) => { let h = -99; for (const d of DECKS) if (x >= d[0] && x <= d[2] && z >= d[1] && z <= d[3]) h = Math.max(h, d[4](x, z)); return h; };
+  for (const r of RAMPS) {
+    const L2 = Math.hypot(r.bx - r.tx, r.bz - r.tz), ux = (r.bx - r.tx) / L2, uz = (r.bz - r.tz) / L2, ang = Math.atan2(ux, uz);
+    for (let t = 0; t < L2; t += 1.5) {
+      const [x, z] = cp(r.tx + ux * (t + 0.75), r.tz + uz * (t + 0.75)), y = DECK_AT(x, z), y2 = DECK_AT(x + ux * 0.75, z + uz * 0.75), y1 = DECK_AT(x - ux * 0.75, z - uz * 0.75);
+      const slope = Math.atan2(y1 - y2, 1.5);
+      box(x, y - 0.3, z, 4, 0.6, 1.6, STONE, ang, slope);
+      for (const sd of [-1, 1]) box(x + uz * sd * 2.15, y + 0.15, z - ux * sd * 2.15, 0.4, 0.7, 1.6, STONE_D, ang, slope);
+    }
+  }
+  // the bridge out to the island: an arch of stone with parapets and two piers in the water
+  {
+    const [ax, az] = BRIDGE.a, [bx2, bz2] = BRIDGE.b, L = Math.hypot(bx2 - ax, bz2 - az), ux = (bx2 - ax) / L, uz = (bz2 - az) / L;
+    const deck = DECKS[0][4], ang = Math.atan2(ux, uz);
+    for (let t = 0; t < L; t += 2) {
+      const [x0, z0] = cp(ax + ux * t, az + uz * t), [x1, z1] = cp(ax + ux * (t + 2), az + uz * (t + 2));
+      const y0 = deck(x0, z0), y1 = deck(x1, z1), xm = (x0 + x1) / 2, zm = (z0 + z1) / 2, ym = (y0 + y1) / 2, slope = Math.atan2(y1 - y0, 2);
+      box(xm, ym - 0.35, zm, 7.4, 0.7, 2.15, STONE, ang, -slope);
+      for (const sd of [-1, 1]) box(xm + uz * sd * 3.45, ym + 0.55, zm - ux * sd * 3.45, 0.5, 1.1, 2.15, STONE_D, ang, -slope);
+      if (groundHeight(xm, zm) < 0) for (const sd of [-1, 1]) addCircle(xm + uz * sd * 3.9, zm - ux * sd * 3.9, 0.55);
+    }
+    for (const f of [0.3, 0.5, 0.7]) { const [x, z] = cp(ax + ux * L * f, az + uz * L * f), y = deck(x, z); box(x, (y - 5) / 2 - 0.5, z, 5, y + 4, 3.5, STONE_D, ang); }
+  }
+  // Wharf Row: warehouses along both sides of the wharf's spine
+  {
+    const [wa, wb, wc, wd] = BAY.wharf, L = Math.hypot(wc - wa, wd - wb), ux = (wc - wa) / L, uz = (wd - wb) / L;
+    for (let t = 9; t < L - 10; t += 12.5) for (const sd of [-1, 1]) {
+      const d = 6, nx = -uz * sd, nz = ux * sd, lx = wa + ux * t + nx * (3.5 + d / 2), lz = wb + uz * t + nz * (3.5 + d / 2);
+      if (harbourSD(lx, lz) < 3) continue;
+      const [x, z] = cp(lx, lz);
+      building(x, z, 10.5, d, 5 + (t % 3), Math.atan2(-nx, -nz), { wall: [0x8a6a48, 0x7a5a3a, 0x9a7a58][Math.floor(t) % 3], roof: [0x5a4a3a, 0x6a4a32, 0x4a4a4a][Math.floor(t) % 3], plain: true, roofH: 1.9 });
+    }
+  }
+  // the island fort: a ring of wall with towers, and the lighthouse in the middle
+  {
+    const [ix, iz, ir] = BAY.island, [cx, cz] = cp(ix, iz), y = groundHeight(cx, cz);
+    const gate = Math.atan2(BRIDGE.b[1] - iz, BRIDGE.b[0] - ix);
+    for (let k = 0; k < 28; k++) {
+      const a = k / 28 * Math.PI * 2; if (Math.abs(Math.atan2(Math.sin(a - gate), Math.cos(a - gate))) < 0.3) continue;
+      const x = cx + Math.cos(a) * (ir - 2), z = cz + Math.sin(a) * (ir - 2);
+      box(x, y + 2.5, z, 3.4, 6, 1.6, STONE, -a + Math.PI / 2); if (k % 2) box(x, y + 6, z, 0.9, 1, 0.9, STONE, -a + Math.PI / 2);
+      addCircle(x, z, 1.2);
+    }
+    for (const a of [gate + 0.45, gate - 0.45, gate + Math.PI]) roundTower(cx + Math.cos(a) * (ir - 2), cz + Math.sin(a) * (ir - 2), 2.6, 10, SLATE, { y });
+    roundTower(cx - 2, cz + 2, 3.4, 26, 0x8a2a2a, { y, color: 0xd8d0c0 });
+    glow(cx - 2, y + 27.6, cz + 2, 2.4, 2.2, 2.4, 0xfff0b0); lightSpots.push({ x: cx - 2, y: y + 28, z: cz + 2 });
+    banner(cx + Math.cos(gate) * (ir - 1), y + 6, cz + Math.sin(gate) * (ir - 1), -gate + Math.PI / 2, 1.6, 3.6);
+  }
+  // ships out in the bay and the sound
+  ship(-150, -80, 2.2, 1.1); ship(-95, 60, 0.4, 0.8); ship(-205, 80, 1.3, 1.05); ship(-300, -140, 2.6, 1.2); ship(-330, -40, 1.9, 1.1); ship(-240, -270, -2.2, 1.2);
+}
+
+// ---------------- the blocks: houses shoulder to shoulder around little yards ----------------
+const PLASTER = [0xe8dcc0, 0xd8c8a8, 0xc8b898, 0xe0d0b8, 0xd8b890, 0xc8d0c0, 0xb8c4d0, 0xe0c8b0];
+const ROOFS_LOW = [0x9a4a2a, 0x7a3a22, 0x6a4a32, 0x3e4f72, 0x4a5a6a, 0x5a6a4a, 0x8a5a2a];
+const ROOFS_UP = [0x2e3e60, 0x3e4f72, 0x2a3a4a, 0x4a3a5a, 0x5a2a2a];
+function rectCorners(x, z, w, d, rot) {
+  const c = Math.cos(rot), s = Math.sin(rot), out = [];
+  for (const [a, b] of [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]]) out.push([x + a * c + b * s, z - a * s + b * c]);
+  return out;
+}
+function rectsOverlap(A, B) {
+  for (const P of [A, B]) for (let i = 0; i < 4; i++) {
+    const [x1, z1] = P[i], [x2, z2] = P[(i + 1) % 4], nx = z2 - z1, nz = x1 - x2;
+    let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
+    for (const [x, z] of A) { const v = x * nx + z * nz; a0 = Math.min(a0, v); a1 = Math.max(a1, v); }
+    for (const [x, z] of B) { const v = x * nx + z * nz; b0 = Math.min(b0, v); b1 = Math.max(b1, v); }
+    if (a1 <= b0 || b1 <= a0) return false;
+  }
+  return true;
+}
+function townBuilding(lx, lz, w, d, h, rot, style, rnd, o = {}) {
+  const [x, z] = cp(lx, lz), up = levelOf(lx, lz) === 'up';
+  const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+  if (style === 'manor') {
+    building(x, z, w, d, h, rot, { wall: pick([0xc8c0b0, 0xb8b0a0, 0xd0c8b8, 0xa8a090]), roof: pick(ROOFS_UP), chimney: true, smoke: rnd() < 0.25, plain: true, roofH: Math.min(w, d) * 0.45 });
+    return;
+  }
+  if (style === 'warehouse') {
+    building(x, z, w, d, h, rot, { wall: pick([0x8a6a48, 0x7a5a3a, 0x9a7a58]), roof: pick([0x5a4a3a, 0x6a4a32, 0x4a4a4a]), plain: true, roofH: 1.9, ridgeX: rnd() < 0.5 });
+    return;
+  }
+  const y0 = cityHouse(x, z, w, d, h, rot, { wall: pick(PLASTER), roof: pick(up ? ROOFS_UP : ROOFS_LOW), chimney: rnd() < 0.6, smoke: rnd() < 0.2, sign: o.sign, world: true, ridgeX: rnd() < 0.3 });
+  // jettied upper storey: the top floor overhangs the street a little
+  if (rnd() < 0.7) {
+    const f = frame(x, z, rot), [cx, cz] = f(0, 0.2);
+    box(cx, y0 + h * 0.76, cz, w + 0.5, h * 0.48, d + 0.4, pick(PLASTER), rot);
+    box(cx, y0 + h * 0.52, cz, w + 0.7, 0.28, d + 0.6, 0x4a3222, rot);
+  }
+}
+function buildBlocks() {
+  const rnd = (() => { let sd = 4242; return () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; }; })();
+  const placed = [], grid = new Map(), cell = (x, z) => Math.floor(x / 20) + ',' + Math.floor(z / 20);
+  const near = (x, z) => { const out = []; const gi = Math.floor(x / 20), gj = Math.floor(z / 20); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const r of grid.get((gi + i) + ',' + (gj + j)) || []) out.push(r); return out; };
+  const resv = (x, z, pad) => RESERVED.some(o => Math.hypot(x - o.x, z - o.z) < o.r + pad);
+  const why = world.houseRejects = { wall: 0, water: 0, reserved: 0, street: 0, slope: 0, overlap: 0 };
+  const tryPlace = (cx, cz, w, d, rot) => {
+    const C4 = rectCorners(cx, cz, w, d, rot), pts = C4.concat([[cx, cz]]);
+    for (const [x, z] of pts) {
+      if (wallSD(x, z) > -4.5) { why.wall++; return false; }
+      if (harbourSD(x, z) < 2) { why.water++; return false; }
+      if (resv(x, z, 0.8)) { why.reserved++; return false; }
+      if (streetEdgeDist(x, z) < 0.25) { why.street++; return false; }
+    }
+    const hs = C4.map(([x, z]) => cityGround(x, z)); if (Math.max(...hs) - Math.min(...hs) > 1.1) { why.slope++; return false; }
+    for (const q of near(cx, cz)) if (rectsOverlap(C4, q)) { why.overlap++; return false; }
+    placed.push(C4); const k = cell(cx, cz); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(C4);
+    return true;
+  };
+  const edgeHW = (p, q) => { const st = STREET_SEGS.find(sg => segDist((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, sg.ax, sg.az, sg.bx, sg.bz) < 0.8); return st ? st.hw : 2.3; };
+  // smallest distance t along an edge (direction U from corner V, block inward normal n) at which a
+  // house spanning depths s0..s1 from the edge stays clear of the neighbouring street (direction Vadj)
+  const cornerT = (U, Vadj, nx, nz, hwAdj, s0, s1) => {
+    const a = U[0] * Vadj[1] - U[1] * Vadj[0], b = nx * Vadj[1] - nz * Vadj[0];
+    if (Math.abs(a) < 0.15) return 0.5;
+    const sg = Math.sign(a), need = hwAdj + 0.6;
+    return Math.max(0.5, (need - s0 * b * sg) / Math.abs(a), (need - s1 * b * sg) / Math.abs(a));
+  };
+  let houses = 0;
+  for (const b of BLOCKS) {
+    // merge very short edges (Voronoi cells have slivers) so the block shrinks cleanly
+    let P = b.poly.slice();
+    for (let guard = 0; guard < 20 && P.length > 3; guard++) {
+      let k = -1; for (let i = 0; i < P.length; i++) { const A = P[i], B = P[(i + 1) % P.length]; if (Math.hypot(B[0] - A[0], B[1] - A[1]) < 4.5) { k = i; break; } }
+      if (k < 0) break;
+      const A = P[k], B = P[(k + 1) % P.length]; P.splice(k, 1, [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2]); P.splice((k + 1) % (P.length), 1);
+    }
+    let n = P.length; if (n < 3) continue;
+    // the buildable area: the block shrunk by each bordering street's width (plus a kerb)
+    let lines = P.map((A, i) => {
+      const B = P[(i + 1) % n], L = Math.hypot(B[0] - A[0], B[1] - A[1]), ux = (B[0] - A[0]) / L, uz = (B[1] - A[1]) / L;
+      let nx = -uz, nz = ux; if ((b.x - A[0]) * nx + (b.z - A[1]) * nz < 0) { nx = -nx; nz = -nz; }
+      const off = edgeHW(A, B) + 0.45;
+      return { px: A[0] + nx * off, pz: A[1] + nz * off, ux, uz, nx, nz, src: i };
+    });
+    const meet = (l1, l2) => { const den = l1.ux * l2.uz - l1.uz * l2.ux; if (Math.abs(den) < 1e-6) return null; const t = ((l2.px - l1.px) * l2.uz - (l2.pz - l1.pz) * l2.ux) / den; return [l1.px + l1.ux * t, l1.pz + l1.uz * t]; };
+    // shrink; an edge that collapses (its two neighbours meet before it) simply drops out
+    let Q = null;
+    for (let guard = 0; guard < 8 && lines.length >= 3; guard++) {
+      Q = lines.map((l, i) => meet(lines[(i - 1 + lines.length) % lines.length], l));
+      if (Q.some(v => !v)) { Q = null; break; }
+      const bad = lines.findIndex((l, i) => { const A = Q[i], B = Q[(i + 1) % lines.length]; return (B[0] - A[0]) * l.ux + (B[1] - A[1]) * l.uz < 1; });
+      if (bad < 0) break;
+      lines = lines.filter((_, i) => i !== bad); Q = null;
+    }
+    if (!Q || lines.length < 3) { why.inverted = (why.inverted || 0) + 1; continue; }
+    n = lines.length;
+    why.blocks = (why.blocks || 0) + 1; why.edges = (why.edges || 0) + n;
+    const inr = Math.min(...lines.map((l, i) => (b.x - Q[i][0]) * l.nx + (b.z - Q[i][1]) * l.nz));
+    const pickStyle = (tx, tz) => {
+      const r = rnd(), water = harbourSD(tx, tz) < 26;
+      if (b.level === 'up' && r < 0.45) return { style: 'manor', w: 8 + rnd() * 4, d: 7.5 + rnd() * 2.5, h: 6 + rnd() * 2 };
+      if (b.level === 'low' && water && r < 0.5) return { style: 'warehouse', w: 9 + rnd() * 4, d: 7 + rnd() * 2, h: 5 + rnd() * 1.2 };
+      if (r > 0.6) return { style: 'town', w: 4.4 + rnd() * 1.6, d: 6.5 + rnd() * 2, h: 8 + rnd() * 3.4 }; // tall and narrow
+      return { style: 'town', w: 5.2 + rnd() * 2.4, d: 6 + rnd() * 2.2, h: 5 + rnd() * 1.8 };
+    };
+    const sign = (hw) => (hw >= 3.3 && rnd() < 0.3 ? [0xc87a3a, 0x8a5ac8, 0x9aa4b0, 0x3a8a5a][Math.floor(rnd() * 4)] : undefined);
+    // each corner gets one house, aligned with the street that leaves that corner
+    const cornerQ = Q.map(() => 6 + rnd() * 1.5);
+    for (let i = 0; i < n; i++) {
+      const l = lines[i], A = Q[i], B = Q[(i + 1) % n], L = Math.hypot(B[0] - A[0], B[1] - A[1]);
+      // how much of this street's end the next corner's house takes up
+      const ln = lines[(i + 1) % n], qn = Math.min(cornerQ[(i + 1) % n], Math.max(0, inr - 1.8));
+      let reserve = 0;
+      for (const [a, bb] of [[0, 0], [qn, 0], [0, qn], [qn, qn]]) reserve = Math.max(reserve, -((ln.ux * a + ln.nx * bb) * l.ux + (ln.uz * a + ln.nz * bb) * l.uz));
+      reserve += 0.3;
+      const rot = Math.atan2(-l.nx, -l.nz), hw = edgeHW(P[l.src], P[(l.src + 1) % P.length]); // doors face the street
+      const dmax = Math.max(0, inr - 1.8);
+      // a corner house first, tucked into the corner, then a terrace of houses along the street
+      let t = 0;
+      {
+        const q = Math.min(cornerQ[i], dmax), cx = A[0] + l.ux * q / 2 + l.nx * q / 2, cz = A[1] + l.uz * q / 2 + l.nz * q / 2;
+        if (q >= 4.6 && tryPlace(cx, cz, q, q, rot)) { townBuilding(cx, cz, q, q, 5.5 + rnd() * 3, rot, b.level === 'up' && rnd() < 0.4 ? 'manor' : 'town', rnd, { sign: sign(hw) }); houses++; t = q + 0.1; }
+        else t = 1;
+      }
+      while (t < L - reserve - 4.2) {
+        const o = pickStyle(A[0] + l.ux * t, A[1] + l.uz * t);
+        let w = Math.min(o.w, L - reserve - t); const d = Math.min(o.d, dmax);
+        if (w < 4.2 || d < 4.6) { why.small = (why.small || 0) + 1; break; }
+        let ok = false;
+        for (let tries = 0; tries < 2 && !ok; tries++, w *= 0.75) {
+          if (w < 4.2) break;
+          const cx = A[0] + l.ux * (t + w / 2) + l.nx * d / 2, cz = A[1] + l.uz * (t + w / 2) + l.nz * d / 2;
+          if (tryPlace(cx, cz, w, d, rot)) { townBuilding(cx, cz, w, d, o.h, rot, o.style, rnd, { sign: sign(hw) }); houses++; ok = true; }
+        }
+        t += (ok ? w / 0.75 : 1.5) + (rnd() < 0.12 ? 1.6 : 0.05);
+      }
+    }
+    // a tree in the yard, when there's room
+    if (streetEdgeDist(b.x, b.z) > 6 && !near(b.x, b.z).some(q => q.some(([x, z]) => Math.hypot(x - b.x, z - b.z) < 3.2)) && !resv(b.x, b.z, 3) && harbourSD(b.x, b.z) > 4) {
+      const [x, z] = cp(b.x, b.z); parkTree(x, z, 0.65 + rnd() * 0.45);
+    }
+    // now and then a slim tower at a block corner
+    if (rnd() < 0.07) {
+      const [vx, vz] = P[Math.floor(rnd() * n)], tx = vx + (b.x - vx) * 0.22, tz = vz + (b.z - vz) * 0.22;
+      if (tryPlace(tx, tz, 5.4, 5.4, 0)) { const [x, z] = cp(tx, tz); roundTower(x, z, 2.6, 11 + rnd() * 5, rnd() < 0.5 ? SLATE : 0x8a3a22, { y: heightAt(x, z) }); }
+    }
+  }
+  // washing lines across narrow alleys with houses on both sides
+  let lines = 0;
+  for (const sg of STREET_SEGS) {
+    if (sg.hw > 2.5 || lines > 60 || rnd() > 0.35) continue;
+    const mx = (sg.ax + sg.bx) / 2, mz = (sg.az + sg.bz) / 2, L = Math.hypot(sg.bx - sg.ax, sg.bz - sg.az), ux = (sg.bx - sg.ax) / L, uz = (sg.bz - sg.az) / L;
+    const hasHouse = (s) => near(mx - uz * s * (sg.hw + 3), mz + ux * s * (sg.hw + 3)).some(q => Math.hypot(q[0][0] - mx, q[0][1] - mz) < sg.hw + 9);
+    if (!hasHouse(1) || !hasHouse(-1)) continue;
+    const [x, z] = cp(mx, mz), y = heightAt(x, z) + 5.2, ang = Math.atan2(-uz, ux);
+    box(x, y, z, 0.06, 0.06, sg.hw * 2 + 1.5, 0xd8d0c0, Math.atan2(ux, uz) + Math.PI / 2);
+    for (let k = -1; k <= 1; k++) { const [cx, cz] = cp(mx - uz * k * 1.1, mz + ux * k * 1.1); box(cx, y - 0.45, cz, 0.7, 0.85, 0.05, [0xd84a4a, 0xf0f0e8, 0x4a7ad8, 0xe8c040][(k + lines + 4) % 4], ang); }
+    lines++;
+  }
+  world.cityHouses = houses;
 }
 function drawCityOnMap(ctx, s, X, Z) {
-  const cx = X(CITY.x), cz = Z(CITY.z);
+  const L = (lx, lz) => [X(CITY.x + lx), Z(CITY.z + lz)];
   // streets
   ctx.lineCap = ctx.lineJoin = 'round';
-  for (const [col, extra] of [['rgba(40,36,30,0.6)', 1.2], ['#a8a090', 0]]) {
+  for (const [col, extra] of [['rgba(30,26,20,0.65)', 0.9], ['#b8ac94', 0]]) {
     ctx.strokeStyle = col;
-    for (const sg of STREET_SEGS) { ctx.lineWidth = (sg.hw + extra) * 2 * s; ctx.beginPath(); ctx.moveTo(cx + sg.ax * s, cz + sg.az * s); ctx.lineTo(cx + sg.bx * s, cz + sg.bz * s); ctx.stroke(); }
+    for (const sg of STREET_SEGS) { ctx.lineWidth = (sg.hw + extra) * 2 * s; ctx.beginPath(); ctx.moveTo(...L(sg.ax, sg.az)); ctx.lineTo(...L(sg.bx, sg.bz)); ctx.stroke(); }
   }
-  ctx.fillStyle = '#a8a090'; ctx.beginPath(); ctx.arc(cx, cz, 36 * s, 0, 7); ctx.fill();
+  const [px, pz] = L(...DISTRICTS.plaza); ctx.fillStyle = '#b8ac94'; ctx.beginPath(); ctx.arc(px, pz, 30 * s, 0, 7); ctx.fill();
+  // piers
+  ctx.strokeStyle = '#7a5a3a'; ctx.lineWidth = 3.4 * s; ctx.lineCap = 'butt';
+  for (const p of PIERS) { ctx.beginPath(); ctx.moveTo(...L(p.x, p.z)); ctx.lineTo(...L(p.x - Math.cos(p.a) * p.len, p.z - Math.sin(p.a) * p.len)); ctx.stroke(); }
   // the wall and its towers
-  ctx.strokeStyle = '#5a5448'; ctx.lineWidth = 3 * s;
-  ctx.beginPath(); ctx.arc(cx, cz, CITY.r * s, Math.PI / 2 + 0.06, Math.PI / 2 - 0.06 + Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = '#4a4438';
-  for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; if (Math.sin(a) > 0.99) continue; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * CITY.r * s, cz + Math.sin(a) * CITY.r * s, 3.4 * s, 0, 7); ctx.fill(); }
-  ctx.fillStyle = '#5a8ab0'; ctx.beginPath(); ctx.arc(cx, cz, 4.5 * s, 0, 7); ctx.fill();
-  const [sx, sz] = cd('spire', -40, 0); ctx.fillStyle = '#6a6a8a'; ctx.beginPath(); ctx.arc(X(sx), Z(sz), 6 * s, 0, 7); ctx.fill();
-  const [px, pz] = cd('garden', 26, -26); ctx.fillStyle = '#4a7a9a'; ctx.beginPath(); ctx.arc(X(px), Z(pz), 2.8 * s, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#4a4438'; ctx.lineWidth = 3.2 * s; ctx.beginPath();
+  WALL.forEach(([x, z], i) => (i ? ctx.lineTo(...L(x, z)) : ctx.moveTo(...L(x, z)))); ctx.closePath(); ctx.stroke();
+  ctx.fillStyle = '#3a342a';
+  for (const [x, z] of WALL) { const [a, b] = L(x, z); ctx.beginPath(); ctx.arc(a, b, 4.2 * s, 0, 7); ctx.fill(); }
+  ctx.fillStyle = '#5a8ab0'; const [fx, fz] = L(...DISTRICTS.plaza); ctx.beginPath(); ctx.arc(fx, fz, 4.5 * s, 0, 7); ctx.fill();
+  const [sx, sz] = L(...DISTRICTS.spire); ctx.fillStyle = '#6a6a8a'; ctx.beginPath(); ctx.arc(sx, sz, 6 * s, 0, 7); ctx.fill();
 }
 
 /** Give every untextured Lambert prop a pixel texture that suits its shape and colour. */
@@ -1205,7 +1480,25 @@ function buildWilds() {
       addCircle(x, z, 0.4);
     }
   }
-  // Eastreach Hills: a goblin scouts' lookout
+  // Greyspine Pass: a small fort across the road, its walls climbing the slopes either side
+  {
+    const [px, pz] = W.pass;
+    for (const sd of [-1, 1]) {
+      const tz = pz + sd * 8.5;
+      roundTower(px, tz, 3.4, 13, SLATE, { y: groundHeight(px, tz) });
+      for (let k = 1; k <= 10; k++) {
+        const z = pz + sd * (10.5 + k * 3), y = groundHeight(px, z);
+        box(px, y + 3, z, 2.4, 8, 3.3, k % 3 ? STONE : STONE_D); addCircle(px, z, 1.7);
+        if (k % 2) box(px, y + 7.5, z, 0.9, 1, 1, STONE);
+      }
+    }
+    const y = groundHeight(px, pz);
+    box(px, y + 9.3, pz, 2.8, 2.4, 14.5, STONE); box(px, y + 10.8, pz, 3.2, 0.6, 15, STONE_D);
+    for (const sd of [-1, 1]) banner(px + 1.5, y + 7.6, pz + sd * 4.6, Math.PI / 2, 1.5, 3.6);
+    campfire(px - 10, pz + 7);
+    for (const [dx, dz] of [[-12, -6], [8, 9]]) { crate(px + dx, pz + dz, 1); crate(px + dx + 1.1, pz + dz + 0.2, 0.8, 0x6a4a2a, 0.4); }
+  }
+  // Ironreach Hills: a goblin scouts' lookout
   {
     const [x, z] = SCOUTCAMP, y = heightAt(x, z);
     for (const dx of [-1.8, 1.8]) for (const dz of [-1.8, 1.8]) box(x + dx, y + 3, z + dz, 0.3, 6, 0.3, 0x6a4a2a);
@@ -1241,6 +1534,20 @@ export function buildWorld(sc, { headless = false } = {}) {
   // water
   const water = buildWater();
   scene.add(water); world.water = water;
+  // the harbour and Westmere Sound: flat sheets the shader fades out over land; the open sea runs on past
+  // the map's edge so the horizon is water
+  for (const [x0, z0, x1, z1, st] of [[CITY.x - 360, CITY.z - 250, CITY.x + 20, CITY.z + 140, 2.5], [X0 - 900, Z0 - 900, -560, -40, 10]]) {
+    const geo = new THREE.PlaneGeometry(x1 - x0, z1 - z0, Math.round((x1 - x0) / st), Math.round((z1 - z0) / st));
+    geo.rotateX(-Math.PI / 2); geo.translate((x0 + x1) / 2, WATER_Y - (st > 5 ? 0.04 : 0), (z0 + z1) / 2);
+    const pos = geo.attributes.position, depth = new Float32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i), off = x < X0 || z < Z0;
+      depth[i] = off ? 9 : WATER_Y - groundHeight(x, z);
+      if (st > 5 && x > CITY.x - 350 && x < CITY.x + 10 && z > CITY.z - 240 && z < CITY.z + 130) depth[i] = Math.min(depth[i], -1); // the fine sheet covers near the city
+    }
+    geo.setAttribute('aDepth', new THREE.BufferAttribute(depth, 1));
+    const m2 = new THREE.Mesh(geo, water.material); scene.add(m2);
+  }
 
   buildVillage();
   withZone('farms', buildFarm);
@@ -1251,26 +1558,33 @@ export function buildWorld(sc, { headless = false } = {}) {
   buildCity();
   buildWilds();
   signpost(-7, -19);
-  for (const [x, z] of [[156, 34], [-66, -2], [-256, -14], [436, 52], [10, 66], [-108, 66]]) signpost(x, z); // forks in the roads
+  for (const [x, z] of [[66, 2], [-66, -2], [-604, -46], [-868, 146], [-784, -116], [10, 66], [-108, 66], [-12, -66], [-752, 126]]) signpost(x, z); // forks in the roads
   const veg = placeVegetation();
   flushStatic();
 
-  // flush instanced boxes
-  const bm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0xffffff }), BOXLIST.length);
-  const col = new THREE.Color();
-  BOXLIST.forEach((b, i) => {
-    _e.set(b[8], b[7], b[9], 'YXZ'); _q.setFromEuler(_e); _p.set(b[0], b[1], b[2]); _s.set(b[3], b[4], b[5]);
-    _m.compose(_p, _q, _s); bm.setMatrixAt(i, _m); bm.setColorAt(i, col.setHex(b[6]));
-  });
-  texturize(bm.material, 'atlas', 'local');
-  bm.castShadow = true; bm.receiveShadow = true; scene.add(bm);
+  // flush the instanced boxes, one instanced mesh per 128-yard tile so whole tiles out of view are skipped
+  const col = new THREE.Color(), BOXGEO = new THREE.BoxGeometry(1, 1, 1);
+  const tiled = (list) => { const t = new Map(); for (const b of list) { const k = Math.floor(b[0] / 128) + ',' + Math.floor(b[2] / 128); if (!t.has(k)) t.set(k, []); t.get(k).push(b); } return t.values(); };
+  const boxMat = texturize(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'atlas', 'local');
+  for (const part of tiled(BOXLIST)) {
+    const bm = new THREE.InstancedMesh(BOXGEO, boxMat, part.length);
+    part.forEach((b, i) => {
+      _e.set(b[8], b[7], b[9], 'YXZ'); _q.setFromEuler(_e); _p.set(b[0], b[1], b[2]); _s.set(b[3], b[4], b[5]);
+      _m.compose(_p, _q, _s); bm.setMatrixAt(i, _m); bm.setColorAt(i, col.setHex(b[6]));
+    });
+    bm.computeBoundingSphere(); bm.castShadow = true; bm.receiveShadow = true; scene.add(bm);
+  }
   // emissive props (windows, lamps) are drawn brighter than white so the bloom pass makes them glow
-  const em = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.7, 1.55, 1.3) }), EMISSIVE.length);
-  EMISSIVE.forEach((b, i) => {
-    _q.identity(); _p.set(b[0], b[1], b[2]); _s.set(b[3], b[4], b[5]);
-    _m.compose(_p, _q, _s); em.setMatrixAt(i, _m); em.setColorAt(i, col.setHex(b[6]));
-  });
-  scene.add(em); world.emissive = em.material;
+  const emMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.7, 1.55, 1.3) });
+  for (const part of tiled(EMISSIVE)) {
+    const em = new THREE.InstancedMesh(BOXGEO, emMat, part.length);
+    part.forEach((b, i) => {
+      _q.identity(); _p.set(b[0], b[1], b[2]); _s.set(b[3], b[4], b[5]);
+      _m.compose(_p, _q, _s); em.setMatrixAt(i, _m); em.setColorAt(i, col.setHex(b[6]));
+    });
+    em.computeBoundingSphere(); scene.add(em);
+  }
+  world.emissive = emMat;
   buildOccluders();
   world.flames = flames;
   if (headless) return;
@@ -1455,8 +1769,8 @@ function buildGrassChunk(cx, cz, seed) {
       const h = heightAt(x, z);
       if (h < WATER_Y + 0.4 || h > 18) continue;
       if (roadDist(x, z) < 3.5 || inField(x, z) || dist(x, z, 0, 0) < 12) continue;
-      const dcy = dist(x, z, CITY.x, CITY.z);
-      if (dcy < CITY.r + 6 && !(dist(x, z, gx, gz) < 13)) continue; // only the Queen's Garden has grass inside the walls
+      const lx = x - CITY.x, lz = z - CITY.z;
+      if (Math.abs(lx) < 205 && Math.abs(lz) < 205 && wallSD(lx, lz) < 6 && !(dist(x, z, gx, gz) < 13) && streetEdgeDist(lx, lz) < 6) continue; // in town, only yards and the garden are grassy
       terrainColor(x, z, h, c);
       if (c.g < c.r * 1.12 || c.g < c.b * 1.3) continue; // only on grassy ground
       if (inBox(x, z)) continue;

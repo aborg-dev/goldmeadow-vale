@@ -19,7 +19,7 @@ export function initCityView(sc) {
   // the founder's statue atop the fountain: a stone hero raising a sword
   {
     const st = makeHumanoid({ skin: 0xb8b2a4, shirt: 0xa8a294, pants: 0x9a9486, hair: 0xa8a294, boots: 0x9a9486, cape: 0xa09a8c, shoulders: 0xb0aa9c, beard: 0xa8a294, weapon: 'sword', scale: 1.75 });
-    const [fx, fz] = cp(0, 0);
+    const [fx, fz] = cd('plaza', 0, 0);
     st.group.position.set(fx, heightAt(fx, fz) + 3.8, fz); st.group.rotation.y = 0;
     st.arms[1].root.rotation.set(-2.9, 0, 0.15); st.arms[1].joint.rotation.x = -0.2;
     st.arms[0].root.rotation.set(-0.3, 0, -0.25); st.arms[0].joint.rotation.x = -0.9;
@@ -34,7 +34,7 @@ export function initCityView(sc) {
     const h = new THREE.Mesh(head, hm); h.position.set(0, 0.3, 0.18); g.add(h);
     const wings = [-1, 1].map(s => { const w = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.04, 0.22), mat); w.position.set(s * 0.18, 0.2, 0); g.add(w); return w; });
     const a = Math.random() * 6.28, r = rand(6, 9.5);
-    const home = { x: CITY.x + Math.cos(a) * r, z: CITY.z + Math.sin(a) * r };
+    const [px, pz] = cd('plaza', 0, 0), home = { x: px + Math.cos(a) * r, z: pz + Math.sin(a) * r };
     g.position.set(home.x, heightAt(home.x, home.z), home.z); scene.add(g);
     pigeons.push({ g, head: h, wings, home, state: 'peck', t: rand(0, 3), vel: new THREE.Vector3(), alt: 0 });
   }
@@ -84,14 +84,14 @@ export function updateCityView(dt) {
   if (G.t > bellAt) { bellAt = G.t + rand(110, 160); if (dCity < 320) { const [bx, bz] = cd('cathedral', 30, 0); sfx('bells', { pos: { x: bx, z: bz }, range: 360, vol: 1.2 }); } }
   // fountain spray
   if (active && dCity < 80) {
-    const [fx, fz] = cp(0, 0), y = heightAt(fx, fz) + 3.9;
+    const [fx, fz] = cd('plaza', 0, 0), y = heightAt(fx, fz) + 3.9;
     for (let i = 0; i < 3; i++) { const a = Math.random() * 6.28; FX.droplet(fx, y, fz, Math.cos(a) * rand(1.2, 1.8), rand(2.2, 3.2), Math.sin(a) * rand(1.2, 1.8)); }
   }
   // fireworks
   if (G.t < fwUntil && G.t > fwNext) {
     fwNext = G.t + rand(0.35, 1.0);
     const [kx, kz] = cd('keep', rand(-30, 30), rand(-60, -10)); // over the keep
-    const pos = new THREE.Vector3(kx, CITY.ground + rand(18, 30), kz);
+    const pos = new THREE.Vector3(kx, heightAt(kx, kz) + rand(20, 32), kz);
     const col = pick([0xff4a4a, 0x4aa8ff, 0xffd84a, 0x8aff6a, 0xff6ad8, 0xffffff]);
     FX.burst(pos, col, 70, { y: 0, speed: 11, size: 0.5, life: 1.4, gravity: 3, up: 0 });
     sfx('firework', { pos, range: 250, vol: dCity < 120 ? 1 : 0.5 });

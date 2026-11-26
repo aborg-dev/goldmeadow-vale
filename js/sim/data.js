@@ -3,19 +3,32 @@
 export const MAX_LEVEL = 10;
 
 // ---------- the world's extent ----------
-/** The vale is a 1400 x 900 yard rectangle (about three minutes' run east to west). */
-export const WORLD = { x0: -700, x1: 700, z0: -560, z1: 340 };
+/**
+ * The vale is a 1400 x 900 yard rectangle (about three minutes' run east to west). Ashford and the
+ * starter lands are in the east; the Greyspine ridge runs down the middle, crossed at one pass; the
+ * capital and the harder lands are in the west.
+ */
+export const WORLD = { x0: -1100, x1: 300, z0: -560, z1: 340 };
 /**
  * Where each area sits. Content inside an area is written in the area's original coordinates and
  * placed with zp(area, x, z), so moving an area is a one-line change.
  */
 export const ZONES = {
-  ashford: [0, 0], greywood: [-260, 0], farms: [190, 30], bandits: [340, 10], lake: [0, 20], quarry: [270, -150], hideout: [-300, 40],
+  ashford: [0, 0], greywood: [0, 0], farms: [0, 0], lake: [0, 0], bandits: [-40, -185], quarry: [-920, 350], hideout: [-820, 50],
+};
+/** The wilds and other places with their own lie of the land (world coordinates). */
+export const WILDS = {
+  // the east
+  sunmeadow: [145, 195], fenwick: [-210, 180], thornwick: [40, -235],
+  // the Greyspine ridge and its pass
+  ridgeX: [-470], pass: [-475, -40],
+  // the west
+  pinewatch: [-700, 85], watchtower: [-708, 38], ironreach: [-625, 215], downs: [-965, -20], stones: [-980, -38],
 };
 export const zp = (zone, x, z) => [x + ZONES[zone][0], z + ZONES[zone][1]];
 
 // ---------- Valcrest, the capital (north of Ashford) ----------
-export const CITY = { x: 0, z: -340, r: 180, ground: 8, name: 'Valcrest' };
+export const CITY = { x: -790, z: -300, r: 195, name: 'Valcrest' }; // r: the walls' bounding radius (the walls themselves are in cityplan.js)
 /** city-local (east, south) offsets -> world [x, z] */
 export const cp = (x, z) => [CITY.x + x, CITY.z + z];
 /**
@@ -24,47 +37,26 @@ export const cp = (x, z) => [CITY.x + x, CITY.z + z];
  * cd(district, x, z).
  */
 const OLD = { plaza: [0, 0], cathedral: [42, 0], spire: [-40, 0], keep: [0, -42], tavern: [22, 26], yard: [-18, 24], avenue: [0, 35], gate: [0, 52], undercroft: [-26, -28], garden: [26, -26] };
-export const DISTRICTS = { plaza: [0, 0], cathedral: [107, 0], spire: [-105, 0], keep: [0, -120], tavern: [75, 80], yard: [-80, 85], avenue: [0, 120], gate: [0, 172], undercroft: [-95, -95], garden: [95, -95] };
+export const DISTRICTS = { plaza: [20, 0], cathedral: [-20, -110], spire: [150, -20], keep: [45, -150], tavern: [-60, 95], yard: [90, 130], avenue: [60, 40], gate: [0, 180], undercroft: [150, 90], garden: [95, -150] };
+/** The city's quarters, for the map. */
+export const CITY_AREAS = [
+  { name: 'Crownhill', pos: [45, -105] }, { name: 'Market Terrace', pos: [75, 10] }, { name: 'Lowtown', pos: [30, 125] },
+  { name: 'Harbourside', pos: [-100, 85] }, { name: 'Old Quarter', pos: [135, 55] }, { name: 'Wharf Row', pos: [-85, -62] },
+];
 export const cd = (d, x, z) => cp(DISTRICTS[d][0] + x - OLD[d][0], DISTRICTS[d][1] + z - OLD[d][1]);
 export const cdl = (d, x, z) => [DISTRICTS[d][0] + x - OLD[d][0], DISTRICTS[d][1] + z - OLD[d][1]]; // city-local
-/**
- * Valcrest's streets (city-local nodes and the streets between them). Citizens and bots walk them,
- * the ground is paved along them, and houses are built facing them.
- */
-export const STREETS = (() => {
-  const N = {
-    GO: [0, 196], G0: [0, 166], A0: [0, 150], A1: [0, 125], A2: [0, 95], IS: [0, 70],
-    PS: [0, 32], PSE: [22.6, 22.6], PE: [32, 0], PNE: [22.6, -22.6], PN: [0, -32], PNW: [-22.6, -22.6], PW: [-32, 0], PSW: [-22.6, 22.6],
-    ISE: [50, 50], IE: [70, 0], INE: [50, -50], IN: [0, -70], INW: [-50, -50], IW: [-70, 0], ISW: [-50, 50],
-    CAT: [84, 0], SPI: [-90, 0], KEEP: [0, -100], TAV: [56, 72], YARD: [-62, 85], YI: cdl('yard', -13, 23.5),
-    OQ1: [-80, -82], OQ2: cdl('undercroft', -19, -22), UC: cdl('undercroft', -25, -27), PARK: [84, -84], PARK2: [100, -86],
-  };
-  // the outer ring road, 150 yards out; its south point is the main avenue (A0)
-  for (let k = 0; k < 16; k++) if (k !== 4) { const a = k / 16 * Math.PI * 2; N['O' + k] = [+(Math.cos(a) * 150).toFixed(1), +(Math.sin(a) * 150).toFixed(1)]; }
-  const ring = (k) => (k === 4 ? 'A0' : 'O' + k);
-  const E = [
-    ['GO', 'G0'], ['G0', 'A0'], ['A0', 'A1'], ['A1', 'A2'], ['A2', 'IS'], ['IS', 'PS'],
-    ['PS', 'PSE'], ['PSE', 'PE'], ['PE', 'PNE'], ['PNE', 'PN'], ['PN', 'PNW'], ['PNW', 'PW'], ['PW', 'PSW'], ['PSW', 'PS'],
-    ['PE', 'IE'], ['PN', 'IN'], ['PW', 'IW'], ['PSE', 'ISE'], ['PNE', 'INE'], ['PNW', 'INW'], ['PSW', 'ISW'],
-    ['IS', 'ISE'], ['ISE', 'IE'], ['IE', 'INE'], ['INE', 'IN'], ['IN', 'INW'], ['INW', 'IW'], ['IW', 'ISW'], ['ISW', 'IS'],
-    ['IE', 'CAT'], ['IW', 'SPI'], ['IN', 'KEEP'], ['ISE', 'TAV'], ['ISW', 'YARD'], ['YARD', 'YI'], ['INW', 'OQ1'], ['OQ1', 'OQ2'], ['OQ2', 'UC'], ['INE', 'PARK'], ['PARK', 'PARK2'],
-    ['IE', 'O1'], ['IE', 'O15'], ['ISE', 'O3'], ['ISW', 'O5'], ['IW', 'O7'], ['IW', 'O9'], ['INW', 'O11'], ['INE', 'O13'], ['A1', 'O3'], ['A1', 'O5'],
-  ];
-  for (let k = 0; k < 16; k++) E.push([ring(k), ring((k + 1) % 16)]);
-  // the main avenue and the plaza ring are wider than side streets
-  const wide = new Set(['GO|G0', 'G0|A0', 'A0|A1', 'A1|A2', 'A2|IS', 'IS|PS', 'PE|IE', 'PN|IN', 'PW|IW']);
-  return { N, E, width: ([a, b]) => (wide.has(a + '|' + b) ? 5.5 : 3.6), noWander: ['GO', 'UC', 'OQ2', 'YI'] };
-})();
+// Valcrest's walls, water, terraces and streets are generated in cityplan.js.
 /** Notable places: used by guards for directions, the city tour quest, and the map. */
 export const LANDMARKS = {
-  plaza: { name: 'Crown Plaza', desc: 'the fountain square at the heart of the city', pos: cp(0, 0), r: 24 },
-  cathedral: { name: 'Cathedral of the Dawn', desc: 'the great cathedral in the eastern district', pos: cd('cathedral', 26, 0), r: 10 },
-  spire: { name: 'Spire of Stars', desc: 'the mage tower in the western district', pos: cd('spire', -30, 0), r: 10 },
+  plaza: { name: 'Crown Plaza', desc: 'the fountain square on the market terrace', pos: cd('plaza', 0, 0), r: 24 },
+  harbor: { name: 'Westmere Harbour', desc: 'the harbour in the west, where the ships come in from the sea', pos: cp(-78, -35.5), r: 14 },
+  cathedral: { name: 'Cathedral of the Dawn', desc: 'the great cathedral up on Crownhill', pos: cd('cathedral', 26, 0), r: 10 },
+  spire: { name: 'Spire of Stars', desc: 'the mage tower in the eastern district', pos: cd('spire', -30, 0), r: 10 },
   keep: { name: 'Regent\'s Keep', desc: 'the keep atop the northern hill', pos: cd('keep', 0, -27), r: 10 },
-  tavern: { name: 'The Copper Kettle', desc: 'the tavern in the trade district, southeast of the plaza', pos: cd('tavern', 12, 24), r: 9 },
-  yard: { name: 'Training Yard', desc: 'the barracks yard in the southwest', pos: cd('yard', -17, 24), r: 10 },
-  undercroft: { name: 'The Undercroft', desc: 'the sunken cellars of the Old Quarter, northwest', pos: cd('undercroft', -26, -28), r: 10 },
-  park: { name: 'Queen\'s Garden', desc: 'the gardens in the northeast', pos: cd('garden', 26, -26), r: 12 },
+  tavern: { name: 'The Copper Kettle', desc: 'the tavern down by the harbour, southwest of the plaza', pos: cd('tavern', 12, 24), r: 9 },
+  yard: { name: 'Training Yard', desc: 'the barracks yard in the southeast', pos: cd('yard', -17, 24), r: 10 },
+  undercroft: { name: 'The Undercroft', desc: 'the sunken cellars of the Old Quarter, in the east', pos: cd('undercroft', -26, -28), r: 10 },
+  park: { name: 'Queen\'s Garden', desc: 'the gardens up on Crownhill, in the northeast', pos: cd('garden', 26, -26), r: 12 },
   gate: { name: 'South Gate', desc: 'the main gate, where the road to Ashford begins', pos: cd('gate', 0, 52), r: 10 },
 };
 // XP needed to go from level i to i+1 (index = current level)
@@ -289,11 +281,11 @@ export const MOBS = {
 export const SPAWNS = [
   { type: 'wolf', c: zp('greywood', -95, -40), r: 32, n: 6 },
   { type: 'wolf', c: zp('greywood', -140, 10), r: 38, n: 7 },
-  { type: 'wolf', c: [-150, -40], r: 34, n: 5 }, // strays along the west road
+  { type: 'wolf', c: [-250, -60], r: 34, n: 5 }, // strays along the west road
   { type: 'wolf_old', c: zp('greywood', -185, -45), r: 30, n: 6 },
   { type: 'boar', c: zp('farms', 85, 85), r: 30, n: 7 },
   { type: 'boar', c: zp('farms', 160, 95), r: 30, n: 6 },
-  { type: 'boar', c: [120, 60], r: 30, n: 5 }, // between Ashford and the farms
+  { type: 'boar', c: [70, 110], r: 26, n: 5 }, // between Ashford and the meadow
   { type: 'thug', c: zp('bandits', 190, 20), r: 20, n: 7 },
   { type: 'cutpurse', c: zp('bandits', 185, -25), r: 20, n: 6 },
   { type: 'crawler', c: zp('lake', 10, 175), r: 55, n: 12, shore: true },
@@ -303,12 +295,12 @@ export const SPAWNS = [
   { type: 'enforcer', c: zp('hideout', -160, 160), r: 22, n: 8 },
   { type: 'vex', c: zp('hideout', -172, 175), r: 0, n: 1 },
   // the new wilds
-  { type: 'tusker', c: [210, 220], r: 60, n: 9 },
-  { type: 'hollow_rat', c: [-230, 190], r: 48, n: 9 },
-  { type: 'scavenger', c: [205, -130], r: 26, n: 7 },
-  { type: 'stalker', c: [-380, -330], r: 70, n: 9 },
-  { type: 'scout', c: [590, -250], r: 55, n: 8 },
-  { type: 'prowler', c: [-590, -60], r: 62, n: 9 },
+  { type: 'tusker', c: WILDS.sunmeadow, r: 50, n: 9 },
+  { type: 'hollow_rat', c: WILDS.fenwick, r: 45, n: 9 },
+  { type: 'scavenger', c: WILDS.thornwick, r: 26, n: 7 },
+  { type: 'stalker', c: [-720, 110], r: 62, n: 9 },
+  { type: 'scout', c: WILDS.ironreach, r: 50, n: 8 },
+  { type: 'prowler', c: WILDS.downs, r: 60, n: 9 },
   // the city
   { type: 'rat', c: cd('undercroft', -26, -28), r: 5, n: 8 },
   { type: 'fennic', c: cd('undercroft', -30, -34), r: 0, n: 1 },
@@ -381,12 +373,12 @@ export const QUESTS = {
     obj: [{ type: 'kill', mob: ['boar'], count: 8, label: 'Thicket Boars slain' }],
     prog: 'Still hear them squealing out there...', done: 'Ha! That ought to keep them away for a season.', xp: 450, money: 80 },
   q_grain: { name: 'Stolen Harvest', giver: 'bram', turnin: 'bram', level: 3, req: ['q_boars'],
-    text: "The Redmask gang hauled my grain to their camp east of the fields. Those sacks are all that stands between my family and a hungry winter.\n\nRecover 8 Sacks of Grain from the bandit camp. Watch yourself — they won't give it up quietly.",
+    text: "The Redmask gang hauled my grain to their camp north of the fields. Those sacks are all that stands between my family and a hungry winter.\n\nRecover 8 Sacks of Grain from the bandit camp. Watch yourself — they won't give it up quietly.",
     obj: [{ type: 'collect', item: 'grain_sack', count: 8, label: 'Sack of Grain' }],
     prog: 'Did you find my grain?', done: "Every sack! I don't know how to repay you... take these, they're my son's, but he'd want you to have them.", xp: 550, money: 120,
     rewards: { warrior: ['farmhand_boots'], mage: ['soft_slippers'] } },
   q_redmask: { name: 'The Redmask Gang', giver: 'hendry', turnin: 'hendry', level: 3, req: ['q_wolves'],
-    text: 'The Redmask gang has set up camp east of Millbrook Farms. Thugs, cutpurses, the lot of them.\n\nStrike at them. Kill 6 Redmask Thugs and 4 Redmask Cutpurses and show them Ashford is not easy prey.',
+    text: 'The Redmask gang has set up camp north of Millbrook Farms. Thugs, cutpurses, the lot of them.\n\nStrike at them. Kill 6 Redmask Thugs and 4 Redmask Cutpurses and show them Ashford is not easy prey.',
     obj: [{ type: 'kill', mob: ['thug'], count: 6, label: 'Redmask Thugs slain' }, { type: 'kill', mob: ['cutpurse'], count: 4, label: 'Redmask Cutpurses slain' }],
     prog: 'The Redmasks still roam free.', done: "Well fought. Take this — the armory can spare it, and you've earned it.", xp: 650, money: 150,
     rewards: { warrior: ['ringmail_vest'], mage: ['ashford_robe'] } },
@@ -403,7 +395,7 @@ export const QUESTS = {
     prog: 'Any pearls?', done: 'Beautiful! These will fetch a fair price. Here, as promised.', xp: 700, money: 140,
     rewards: { warrior: ['tidewalker_legs'], mage: ['pearlweave_legs'] } },
   q_to_dunstan: { name: 'Silence at the Quarry', giver: 'hendry', turnin: 'dunstan', level: 5, req: ['q_redmask'],
-    text: "No stone shipment from the quarry in a week, and no word from Foreman Dunstan. Follow the road northeast and find out what's happened.",
+    text: "No stone shipment from the quarry in a week, and no word from Foreman Dunstan. Take the west road over Greyspine Pass, then the track south, and find out what's happened.",
     obj: [], prog: '', done: "Finally, someone from the village! Keep your voice down — they're right over that ridge.", xp: 250, money: 0 },
   q_quarry: { name: 'Rustclaw Infestation', giver: 'dunstan', turnin: 'dunstan', level: 5, req: ['q_to_dunstan'],
     text: 'Rustclaw goblins swarmed my quarry. Diggers with picks, and those fire-flinging geomancers.\n\nDrive them out. Slay 8 Rustclaw Diggers and 4 Rustclaw Geomancers.',
@@ -426,7 +418,7 @@ export const QUESTS = {
     rewards: { warrior: ['vanguard_plate'], mage: ['ember_robe'] } },
   // ---- Valcrest ----
   q_to_city: { name: 'The Road to Valcrest', giver: 'hendry', turnin: 'ironvale', level: 3, req: ['q_wolves'],
-    text: "You have done well by Ashford. It is time the capital heard of it, and of the trouble brewing in the vale.\n\nFollow the north road to Valcrest and report to Captain Ironvale at the South Gate. Take a look around while you're there. There's nothing like it.",
+    text: "You have done well by Ashford. It is time the capital heard of it, and of the trouble brewing in the vale.\n\nTake the west road through Greyspine Pass to Valcrest and report to Captain Ironvale at the South Gate. Take a look around while you're there. There's nothing like it.",
     obj: [], prog: '', done: "Hendry's report? About time someone noticed the vale. Welcome to Valcrest.", xp: 250, money: 50 },
   q_tour: { name: 'Know Your Capital', giver: 'ironvale', turnin: 'ironvale', level: 3, req: ['q_to_city'],
     text: "First time in the capital? Then do yourself a favor and see it properly before you get lost.\n\nVisit the Cathedral of the Dawn, the Spire of Stars, the Regent's Keep and the Copper Kettle. Any guard will point you the right way.",
@@ -444,7 +436,7 @@ export const QUESTS = {
     prog: 'Still hearing scratching in the walls...', done: "Bless you! The flour's safe. Here, something warm for the road.", xp: 450, money: 90,
     rewards: { warrior: ['roast'], mage: ['cider'] } },
   q_whiskers: { name: "Where's Whiskers?", giver: 'pip', turnin: 'pip', level: 3, req: [],
-    text: "My cat Whiskers ran off when the bells rang. She's ginger, she bites, and she likes high places and flowers.\n\nI looked everywhere near the plaza. Maybe the Queen's Garden? That's the park up northeast. Please find her!",
+    text: "My cat Whiskers ran off when the bells rang. She's ginger, she bites, and she likes high places and flowers.\n\nI looked everywhere near the plaza. Maybe the Queen's Garden? That's the park up on Crownhill, east of the keep. Please find her!",
     obj: [{ type: 'collect', item: 'whiskers', count: 1, label: 'Whiskers found' }],
     prog: 'Did you find her? Did she bite you?', done: "WHISKERS! You found her! She bit you, didn't she. Here, it's all I've got... it's a lot, actually, I've been saving.", xp: 300, money: 150 },
   q_alms: { name: 'Bread for the Needy', giver: 'elowen', turnin: 'elowen', level: 4, req: [],
@@ -453,7 +445,7 @@ export const QUESTS = {
     prog: 'The hungry are patient, but not endlessly so.', done: 'Your kindness will be remembered at dawn prayers. Please, take these, blessed by the sisters.', xp: 500, money: 60,
     rewards: { warrior: ['faithful_gauntlets'], mage: ['faithful_wraps'] } },
   q_relic: { name: 'The Stolen Reliquary', giver: 'elowen', turnin: 'elowen', level: 5, req: ['q_alms'],
-    text: "A silver reliquary was stolen from our altar. The guards say the thief sold it to the Redmask gang, the bandits east of Millbrook Farms.\n\nPlease, recover it. It holds the ashes of the Cathedral's founder.",
+    text: "A silver reliquary was stolen from our altar. The guards say the thief sold it to the Redmask gang, the bandits north of Millbrook Farms.\n\nPlease, recover it. It holds the ashes of the Cathedral's founder.",
     obj: [{ type: 'collect', item: 'silver_reliquary', count: 1, label: 'Silver Reliquary' }],
     prog: 'Any word of the reliquary?', done: 'You found it! Untouched, the dawn be praised. Wear this in the light, champion.', xp: 900, money: 250,
     rewards: { warrior: ['dawnguard_helm'], mage: ['dawn_cowl'] } },
@@ -493,13 +485,15 @@ export const REGIONS = [
   { name: 'Mirrormere Lake', c: zp('lake', 10, 175), r: 75 },
   { name: 'Rustclaw Quarry', c: zp('quarry', 160, -160), r: 65 },
   { name: 'Redmask Hideout', c: zp('hideout', -165, 165), r: 50 },
-  { name: 'Valcrest', c: [CITY.x, CITY.z], r: CITY.r + 8 },
-  { name: 'Sunmeadow', c: [210, 220], r: 105 },
-  { name: 'Fenwick Hollow', c: [-230, 190], r: 85 },
-  { name: 'Thornwick Ruins', c: [205, -130], r: 45 },
-  { name: 'Pinewatch Ridge', c: [-380, -330], r: 125 },
-  { name: 'Eastreach Hills', c: [590, -250], r: 110 },
-  { name: 'Barrow Downs', c: [-590, -60], r: 110 },
+  { name: 'Valcrest', c: [CITY.x, CITY.z], r: CITY.r },
+  { name: 'Westmere Sound', c: [-1080, -540], r: 260 },
+  { name: 'Sunmeadow', c: WILDS.sunmeadow, r: 75 },
+  { name: 'Fenwick Hollow', c: WILDS.fenwick, r: 80 },
+  { name: 'Thornwick Ruins', c: WILDS.thornwick, r: 45 },
+  { name: 'Greyspine Pass', c: WILDS.pass, r: 55 },
+  { name: 'Pinewatch Woods', c: WILDS.pinewatch, r: 105 },
+  { name: 'Ironreach Hills', c: WILDS.ironreach, r: 85 },
+  { name: 'Barrow Downs', c: WILDS.downs, r: 100 },
 ];
 export const ZONE_NAME = 'Goldmeadow Vale';
 /** Money as plain text, e.g. "1g 20s 5c" (prices are in copper). */
@@ -533,14 +527,14 @@ export const TRAINERS = {
 };
 /** Gatherable nodes and where they grow. skill = required skill; colour thresholds follow at +10/+20/+30. */
 export const NODES = {
-  meadowsweet: { name: 'Meadowsweet', prof: 'herbalism', skill: 1, item: 'meadowsweet', model: 'herb', color: 0xf0e8a0, n: 34, areas: [[0, 0, 30, 110], [210, 220, 0, 90]] },
-  bramblethorn: { name: 'Bramblethorn', prof: 'herbalism', skill: 15, item: 'bramblethorn', model: 'bramble', color: 0xb04a6a, n: 26, areas: [[...zp('farms', 110, 60), 0, 70], [...zp('greywood', -90, -20), 20, 50], [-230, 190, 0, 70]] },
+  meadowsweet: { name: 'Meadowsweet', prof: 'herbalism', skill: 1, item: 'meadowsweet', model: 'herb', color: 0xf0e8a0, n: 34, areas: [[0, 0, 30, 110], [...WILDS.sunmeadow, 0, 60]] },
+  bramblethorn: { name: 'Bramblethorn', prof: 'herbalism', skill: 15, item: 'bramblethorn', model: 'bramble', color: 0xb04a6a, n: 26, areas: [[...zp('farms', 110, 60), 0, 70], [...zp('greywood', -90, -20), 20, 50], [...WILDS.fenwick, 0, 60]] },
   mirror_lily: { name: 'Mirror Lily', prof: 'herbalism', skill: 35, item: 'mirror_lily', model: 'lily', color: 0x9ad8ff, n: 12, areas: [[...zp('lake', 10, 175), 38, 60]] },
-  duskcap: { name: 'Duskcap', prof: 'herbalism', skill: 45, item: 'duskcap', model: 'mushroom', color: 0x7a5ab0, n: 26, areas: [[...zp('greywood', -150, -20), 0, 85], [...zp('hideout', -165, 165), 20, 55], [-380, -330, 0, 100]] },
-  emberroot: { name: 'Emberroot', prof: 'herbalism', skill: 65, item: 'emberroot', model: 'ember', color: 0xff7a2a, n: 16, areas: [[...zp('quarry', 160, -160), 40, 62], [-590, -60, 0, 90]] },
-  copper_vein: { name: 'Copper Vein', prof: 'mining', skill: 1, item: 'copper_ore', model: 'ore', color: 0xd07a3a, n: 28, areas: [[-40, 60, 20, 70], [60, -60, 10, 50], [-60, -60, 10, 40], [-200, 60, 0, 60]] },
-  tin_vein: { name: 'Tin Vein', prof: 'mining', skill: 30, item: 'tin_ore', model: 'ore', color: 0xc8ccd4, n: 20, areas: [[...zp('farms', 160, 110), 0, 50], [...zp('quarry', 120, -110), 0, 30], [...zp('bandits', 190, 15), 35, 55], [205, -130, 20, 60]] },
-  iron_deposit: { name: 'Iron Deposit', prof: 'mining', skill: 60, item: 'iron_ore', model: 'ore', color: 0x8a5a4a, n: 20, areas: [[...zp('quarry', 160, -160), 0, 44], [...zp('hideout', -165, 165), 30, 60], [590, -250, 0, 90]] },
+  duskcap: { name: 'Duskcap', prof: 'herbalism', skill: 45, item: 'duskcap', model: 'mushroom', color: 0x7a5ab0, n: 26, areas: [[...zp('greywood', -150, -20), 0, 85], [...zp('hideout', -165, 165), 20, 55], [...WILDS.pinewatch, 0, 90]] },
+  emberroot: { name: 'Emberroot', prof: 'herbalism', skill: 65, item: 'emberroot', model: 'ember', color: 0xff7a2a, n: 16, areas: [[...zp('quarry', 160, -160), 40, 62], [...WILDS.downs, 0, 80]] },
+  copper_vein: { name: 'Copper Vein', prof: 'mining', skill: 1, item: 'copper_ore', model: 'ore', color: 0xd07a3a, n: 28, areas: [[-40, 60, 20, 70], [60, -60, 10, 50], [-60, -60, 10, 40], [-200, 60, 0, 60], [-600, -10, 20, 80]] },
+  tin_vein: { name: 'Tin Vein', prof: 'mining', skill: 30, item: 'tin_ore', model: 'ore', color: 0xc8ccd4, n: 20, areas: [[...zp('farms', 160, 110), 0, 50], [...zp('quarry', 120, -110), 0, 30], [...zp('bandits', 190, 15), 35, 55], [...WILDS.thornwick, 20, 50]] },
+  iron_deposit: { name: 'Iron Deposit', prof: 'mining', skill: 60, item: 'iron_ore', model: 'ore', color: 0x8a5a4a, n: 20, areas: [[...zp('quarry', 160, -160), 0, 44], [...zp('hideout', -165, 165), 30, 60], [...WILDS.ironreach, 0, 70]] },
 };
 /**
  * Recipes. req = skill needed; colours (orange/yellow/green/grey) at req, +10, +20, +30.

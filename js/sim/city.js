@@ -2,7 +2,8 @@
 // plus the street graph that citizens and bots use to find their way around the walls.
 // (The purely decorative life of the city, pigeons, fountain, bells and fireworks, is in js/view-city.js.)
 import * as THREE from 'three';
-import { CITY, cp, cd, STREETS, LANDMARKS, CITY_LINES as LINES, GUARD_GREET } from './data.js';
+import { CITY, cp, cd, DISTRICTS, LANDMARKS, CITY_LINES as LINES, GUARD_GREET } from './data.js';
+import { STREETS, wallSD } from './cityplan.js';
 import { heightAt } from './terrain.js';
 import { G, addUnit, dist2d, turnTo } from './game.js';
 import { emit } from './events.js';
@@ -17,7 +18,7 @@ for (const k in N) adj[k] = [];
 for (const [a, b] of E) { adj[a].push(b); adj[b].push(a); }
 const W = {}; for (const k in N) { const [x, z] = cp(N[k][0], N[k][1]); W[k] = { x, z }; }
 
-export const insideCity = (x, z, pad = 0) => Math.hypot(x - CITY.x, z - CITY.z) < CITY.r - 2 + pad;
+export const insideCity = (x, z, pad = 0) => wallSD(x - CITY.x, z - CITY.z) < -2 + pad;
 function nearestNode(x, z, allowOutside = false) {
   if (!insideCity(x, z) && !allowOutside) return 'GO';
   let best = null, bd = 1e9;
@@ -25,7 +26,7 @@ function nearestNode(x, z, allowOutside = false) {
   return best;
 }
 function path(a, b) {
-  // Dijkstra over the ~60-node street graph
+  // Dijkstra over the street graph (a few hundred corners)
   const dist = {}, prev = {}, todo = new Set(Object.keys(N));
   for (const k in N) dist[k] = Infinity;
   dist[a] = 0;
@@ -109,12 +110,16 @@ export function spawnCity() {
   for (const [d, lx, lz, yaw] of [['gate', -3.6, 56, 0], ['gate', 3.6, 56, 0], ['keep', -4.5, -30, 0], ['keep', 4.5, -30, 0], ['avenue', 4, 30, -Math.PI / 2], ['cathedral', 24, -5, -Math.PI / 2], ['spire', -27, -5, Math.PI / 2]]) {
     const [x, z] = cd(d, lx, lz); const g = addPerson('guard', { x, z }, { anchor: { x, z, yaw } }); g.yaw = yaw;
   }
-  const ring = ['PS', 'PSE', 'PE', 'PNE', 'PN', 'PNW', 'PW', 'PSW'];
-  const outer = []; for (let k = 0; k < 16; k++) outer.push(k === 4 ? 'A0' : 'O' + k);
-  const routes = [ring, ring.slice().reverse(), ['G0', 'A0', 'A1', 'A2', 'IS', 'PS', 'IS', 'A2', 'A1', 'A0'], outer, outer.slice().reverse(), ['IS', 'ISE', 'IE', 'INE', 'IN', 'INW', 'IW', 'ISW']];
-  for (const r of routes) addPerson('guard', W[r[0]], { loop: r, node: r[0] });
+  // patrols walk out and back along routes between the gate, the plaza, the keep, the harbour and the quarters
+  const there = (a, b) => { const p = path(a, b); return p.concat(p.slice(1, -1).reverse()); };
+  const near = (x, z) => nearestNode(CITY.x + x, CITY.z + z);
+  const plaza = near(DISTRICTS.plaza[0], DISTRICTS.plaza[1] + 32);
+  for (const [a, b] of [['G0', plaza], [plaza, 'KEEP'], [plaza, 'BN'], ['BS', 'TAV'], [plaza, 'SPI'], ['YARD', 'OQ1'], ['CAT', 'PARK'], [near(-120, 140), near(150, 120)]]) {
+    const r = there(a, b); if (r.length > 1) addPerson('guard', W[r[0]], { loop: r, node: r[0] });
+  }
   // children chasing each other around the fountain
-  for (let i = 0; i < 4; i++) { const a = i * 1.6; const c = addPerson('kid', { x: CITY.x + Math.cos(a) * 7, z: CITY.z + Math.sin(a) * 7 }); c.tagAng = a; c.tagSp = rand(0.5, 0.8) * (i % 2 ? 1 : -1); c.tagR = rand(6.2, 8); }
+  const [px, pz] = cd('plaza', 0, 0);
+  for (let i = 0; i < 4; i++) { const a = i * 1.6; const c = addPerson('kid', { x: px + Math.cos(a) * 7, z: pz + Math.sin(a) * 7 }); c.tagAng = a; c.tagSp = rand(0.5, 0.8) * (i % 2 ? 1 : -1); c.tagR = rand(6.2, 8); c.tagC = [px, pz]; }
   // a bard playing on the tavern patio
   { const [x, z] = cd('tavern', 12.5, 22.5); const b = addPerson('bard', { x, z }, { anchor: { x, z, yaw: -Math.PI / 2 } }); b.yaw = -Math.PI / 2; G.bard = b; }
 }
@@ -149,7 +154,7 @@ function updatePerson(c, dt, near) {
     c.yaw = turnTo(c.yaw, Math.atan2(p.pos.x - c.pos.x, p.pos.z - c.pos.z), dt * 5);
   } else if (c.role === 'kid') {
     c.tagAng += c.tagSp * dt * (1 + 0.3 * Math.sin(G.t * 0.7 + c.tagR));
-    const tx = CITY.x + Math.cos(c.tagAng) * c.tagR, tz = CITY.z + Math.sin(c.tagAng) * c.tagR;
+    const tx = c.tagC[0] + Math.cos(c.tagAng) * c.tagR, tz = c.tagC[1] + Math.sin(c.tagAng) * c.tagR;
     const dx = tx - c.pos.x, dz = tz - c.pos.z, d = Math.hypot(dx, dz);
     if (d > 0.05) { c.pos.x += dx / d * Math.min(d, 6 * dt); c.pos.z += dz / d * Math.min(d, 6 * dt); c.yaw = turnTo(c.yaw, Math.atan2(dx, dz), dt * 10); c.speed = d / dt > 1 ? 5.5 : 0; }
     if (Math.random() < dt * 0.05) c.tagSp *= -1;

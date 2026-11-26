@@ -19,6 +19,7 @@ import * as UI from './ui.js';
 import { CLASSES, ZONE_NAME, CITY } from './sim/data.js';
 import { interactCitizen } from './sim/city.js';
 import { setVoiceOn, voiceOn, setVoiceMuted } from './voice.js';
+import { cityWaterSD } from './sim/terrain.js';
 import { setMuted, muted, sfx, updateAudio, setMusic, musicOn } from './audio.js';
 import { svgIcon } from './icons.js';
 import { settings, setSetting, onSetting, applyPreset } from './settings.js';
@@ -427,7 +428,7 @@ function audioEnv(dt) {
   }
   updateAudio({
     started: true, x: p.pos.x, z: p.pos.z, y: p.pos.y, yaw: cam.yaw, inCombat: p.inCombat && !p.dead,
-    waterDist: Math.max(0, Math.hypot(p.pos.x - LAKE.x, p.pos.z - LAKE.z) - LAKE.r), fireDist: fireD, forest: /wood|hollow/i.test(regionName),
+    waterDist: Math.max(0, Math.min(Math.hypot(p.pos.x - LAKE.x, p.pos.z - LAKE.z) - LAKE.r, cityWaterSD(p.pos.x, p.pos.z))), fireDist: fireD, forest: /wood|hollow/i.test(regionName),
     rain: skyEnv ? skyEnv.rain : 0, night: skyEnv ? skyEnv.night : 0,
     cityDist: Math.max(0, Math.hypot(p.pos.x - CITY.x, p.pos.z - CITY.z) - (CITY.r - 60)), bardDist: G.bard ? Math.hypot(p.pos.x - G.bard.pos.x, p.pos.z - G.bard.pos.z) : 999,
   });
@@ -444,5 +445,5 @@ function onResize() {
 addEventListener('resize', onResize);
 applyQuality();
 addEventListener('beforeunload', () => { if (started) saveGame(); });
-window.__G = G; // debugging aid
+window.__G = G; window.__cam = cam; // debugging aids
 window.__post = { composer, fogPass, bloom, grade, fxaa };

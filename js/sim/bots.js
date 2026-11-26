@@ -25,7 +25,7 @@ const SKIN = [0xf0c8a0, 0xe0b08a, 0xc8946c, 0xb07a55, 0x8a5a3a];
 
 // General-channel chatter: [question, optional answer]
 const CHATTER = [
-  ['anyone know where the quarry is?', 'northeast road out of Ashford, past the farms turnoff'],
+  ['anyone know where the quarry is?', 'west over Greyspine Pass, then south off the Valcrest road'],
   ['LFG Foreman Grizzik, need 1 more', null],
   ['these wolves drop pelts so rarely...', 'took me like 15 wolves lol'],
   ['WTS [Chipped Fang] x20, cheap', 'nobody wants your fangs'],
@@ -78,7 +78,7 @@ function hubPoint(b) {
   if (b.level >= 5) choices.push(NPCS.dunstan.pos, NPCS.dunstan.pos, NPCS.dunstan.pos);
   if (Math.random() < 0.3) {
     // the capital: plaza, tavern patio, cathedral steps, training yard
-    const [x, z] = pick([cp(rand(-12, 12), 27), cp(rand(-12, 12), -27), cd('tavern', 8, 25), cd('cathedral', 21, rand(-3, 3)), cd('yard', -13, 23.5), cp(27, rand(-8, 8))]);
+    const [x, z] = pick([cd('plaza', rand(-10, 10), 25), cd('plaza', rand(-10, 10), -25), cd('tavern', 8, 25), cd('cathedral', 19, rand(-3, 3)), cd('yard', -13, 23.5), cd('plaza', 25, rand(-8, 8)), cp(-80, -26), cp(-70, 66)]);
     return { x, z, city: true };
   }
   const h = pick(choices);

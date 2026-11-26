@@ -13,7 +13,7 @@ export const STATIONS = [{ x: 21.5, z: -7, name: 'Ashford smithy' }, { x: cd('av
 // ---------------- spawning ----------------
 let nodeId = 1;
 function validSpot(def, x, z) {
-  if (Math.hypot(x - CITY.x, z - CITY.z) < CITY.r + 8) return false;
+  if (Math.hypot(x - CITY.x, z - CITY.z) < CITY.r + 8 || isWater(x, z) && def.model !== 'lily') return false;
   if (x < X0 + 80 || x > X0 + SIZE_X - 80 || z < Z0 + 80 || z > Z0 + SIZE_Z - 80) return false; // not up in the edge mountains
   const h = heightAt(x, z);
   if (def.model === 'lily') { if (h > 1.2 || h < -1.4) return false; }

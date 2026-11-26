@@ -1,6 +1,6 @@
 // HTML/CSS user interface: unit frames, action bar, windows, nameplates, floating text, minimap.
 import * as THREE from 'three';
-import { ABILITIES, CLASSES, ITEMS, QUALITY, QUESTS, NPCS, SLOTS, SLOT_NAMES, XP_TABLE, MAX_LEVEL, REGIONS, ZONE_NAME, LANDMARKS, CITY, SPAWNS, OBJECT_SPAWNS, QUEST_DROPS } from './sim/data.js';
+import { ABILITIES, CLASSES, ITEMS, QUALITY, QUESTS, NPCS, SLOTS, SLOT_NAMES, XP_TABLE, MAX_LEVEL, REGIONS, ZONE_NAME, LANDMARKS, CITY, CITY_AREAS, SPAWNS, OBJECT_SPAWNS, QUEST_DROPS } from './sim/data.js';
 import {
   G, useAbility, costOf, useBagItem, sellItem, unequip, canEquip, buyItem, sellJunk, takeLoot, acceptQuest, turnInQuest, abandonQuest,
   questStatus, objProgress, questComplete, npcQuests, releaseSpirit, bagCount, destroyItem, mobXP,
@@ -547,6 +547,8 @@ export function drawWorldMap() {
   ctx.globalAlpha = Math.max(0.35, 1.15 - z * 0.15);
   for (const r of REGIONS) { const [x, y] = toMap(r.c[0], r.c[1]); label(r.name, x, y, `italic 700 ${Math.round(15 * ui)}px Georgia`, '#ffe9a8'); }
   ctx.globalAlpha = 1;
+  // Valcrest's quarters, once you zoom in
+  if (z > 1.5) { ctx.globalAlpha = Math.min(1, (z - 1.5) * 1.5); for (const A of CITY_AREAS) { const [x, y] = toMap(CITY.x + A.pos[0], CITY.z + A.pos[1]); label(A.name, x, y, `italic 700 ${Math.round(13 * ui)}px Georgia`, '#e8dcc0', 3.5); } ctx.globalAlpha = 1; }
   for (const id in LANDMARKS) {
     if ((id === 'plaza' || id === 'gate') && z < 2.5) continue;
     const L = LANDMARKS[id], [x, y] = toMap(L.pos[0], L.pos[1]);

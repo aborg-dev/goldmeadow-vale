@@ -3,7 +3,9 @@
 //
 // The collision shapes are registered by whoever builds the world (js/world.js calls addBox and
 // addCircle as it places each building); a server can do the same with a headless build.
-import { REGIONS, CITY, WORLD, DISTRICTS, zp } from './data.js';
+import { REGIONS, CITY, WORLD, DISTRICTS, WILDS, zp } from './data.js';
+import { wallSD, waterSD as cityWaterLocal, seaSD, cityGround, LEVEL, DECKS } from './cityplan.js';
+export { WILDS };
 
 // the world rectangle and its height grid (one sample every 2.5 yards)
 export const X0 = WORLD.x0, Z0 = WORLD.z0, SIZE_X = WORLD.x1 - WORLD.x0, SIZE_Z = WORLD.z1 - WORLD.z0;
@@ -16,10 +18,8 @@ export const QUARRY = { x: qx, z: qz };
 export const WATER_Y = 0;
 /** How close to the world's edge anyone can walk (the edge itself is mountains). */
 export const EDGE = 35;
-/** Places with their own lie of the land. */
-export const WILDS = {
-  sunmeadow: [210, 220], fenwick: [-230, 190], thornwick: [205, -130], pinewatch: [-380, -330], watchtower: [-358, -372], eastreach: [590, -250], downs: [-590, -60], stones: [-605, -78],
-};
+/** Westmere Sound and Valcrest's harbour: signed distance to the water in world coordinates. */
+export const cityWaterSD = (x, z) => cityWaterLocal(x - CITY.x, z - CITY.z);
 
 // ---------- noise ----------
 export function hash(x, z) { const h = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return h - Math.floor(h); }
@@ -39,25 +39,22 @@ export const dist = (x, z, cx, cz) => Math.hypot(x - cx, z - cz);
 
 // ---------- roads ----------
 export const ROADS = [
-  // west: Ashford, Greywood, the Barrow Downs
-  [[0, 0], [-60, -5], [-150, -15], [-260, -20], [-380, -22], [-480, -38], [-610, -58]],
-  // east: Ashford, Millbrook Farms, Brambleback Camp
-  [[0, 0], [60, 10], [150, 30], [240, 52], [310, 60], [368, 62], [440, 45], [505, 30]],
-  // south to the lake dock
-  [[0, 0], [4, 60], [-6, 136]],
-  // north-east to Dunstan's camp at Rustclaw Quarry
-  [[150, 30], [250, -60], [330, -170], [376, -246]],
+  // around Ashford: east to Millbrook Farms, north-east to Brambleback Camp, south to the lake, north to Thornwick
+  [[0, 0], [60, 10], [120, 30], [168, 34]],
+  [[60, 10], [100, -70], [128, -150]],
+  [[0, 0], [4, 60], [-6, 116]],
   [[0, 0], [-1, -27]],
-  // north to Valcrest's south gate
-  [[-4, -16], [-14, -30], [-12, -60], [-6, -100], [0, -130], [0, -150]],
-  // south-west through Fenwick Hollow to the Redmask Hideout
-  [[-60, -5], [-110, 60], [-190, 150], [-300, 190], [-425, 178]],
-  // south-east into Sunmeadow
-  [[4, 60], [90, 120], [190, 200]],
-  // north-west up to Pinewatch Ridge
-  [[-260, -20], [-300, -140], [-350, -270], [-368, -350]],
-  // east into the Eastreach Hills
-  [[440, 45], [520, -70], [580, -200]],
+  [[-4, -16], [-14, -30], [-12, -60], [10, -130], [34, -205]],
+  [[4, 60], [70, 120], [118, 170]], // into Sunmeadow
+  [[-60, -5], [-110, 60], [-175, 145]], // into Fenwick Hollow
+  // the long west road: Greywood, over Greyspine Pass, to Valcrest's South Gate
+  [[0, 0], [-60, -5], [-150, -15], [-250, -28], [-350, -40], [-425, -42], [-475, -40], [-530, -42], [-610, -55], [-700, -78], [-786, -100]],
+  // west of the pass: south to the Pinewatch woods, the quarry camp and the Redmask Hideout
+  [[-610, -55], [-660, 40], [-760, 120], [-860, 150]],
+  [[-860, 150], [-830, 222]],
+  [[-860, 150], [-945, 178]],
+  [[-760, 120], [-650, 205]], // the Ironreach Hills
+  [[-700, -78], [-850, -55], [-950, -30]], // the Barrow Downs
 ];
 function segDist(px, pz, ax, az, bx, bz) {
   const dx = bx - ax, dz = bz - az;
@@ -80,7 +77,7 @@ function flatten(h, x, z, cx, cz, r0, r1, target) {
 
 const W = WILDS, F = (zone, x, z) => zp(zone, x, z);
 const FARM = F('farms', 125, 45), CAMP = F('bandits', 190, 15), HIDE = F('hideout', -165, 165), DUNSTAN = F('quarry', 120, -112), WOOD = F('greywood', -150, -20);
-const KEEP = [CITY.x + DISTRICTS.keep[0], CITY.z + DISTRICTS.keep[1]], UNDER = [CITY.x + DISTRICTS.undercroft[0], CITY.z + DISTRICTS.undercroft[1]];
+const KEEP = [CITY.x + DISTRICTS.keep[0], CITY.z + DISTRICTS.keep[1] + 2], UNDER = [CITY.x + DISTRICTS.undercroft[0], CITY.z + DISTRICTS.undercroft[1]];
 function rawHeight(x, z) {
   let h = 4 + (fbm(x * 0.008 + 10, z * 0.008 + 3) - 0.5) * 16 + (fbm(x * 0.035, z * 0.035) - 0.5) * 2.5;
   // hillier forest
@@ -88,18 +85,28 @@ function rawHeight(x, z) {
   if (dg < 120) h += (fbm(x * 0.02 + 5, z * 0.02) - 0.4) * 6 * smooth(120, 60, dg);
   // the new wilds: a pine ridge, rolling downs, the eastern hills, a damp hollow, a gentle meadow
   const dp = dist(x, z, W.pinewatch[0], W.pinewatch[1]);
-  if (dp < 140) h += (9 + (fbm(x * 0.03 - 20, z * 0.03) - 0.5) * 12) * smooth(140, 55, dp);
+  if (dp < 115) h += (5 + (fbm(x * 0.03 - 20, z * 0.03) - 0.5) * 10) * smooth(115, 50, dp);
   const dd = dist(x, z, W.downs[0], W.downs[1]);
-  if (dd < 125) h += (fbm(x * 0.022 + 40, z * 0.022) - 0.42) * 11 * smooth(125, 60, dd);
-  const de = dist(x, z, W.eastreach[0], W.eastreach[1]);
-  if (de < 125) h += (5 + (fbm(x * 0.028, z * 0.028 - 30) - 0.45) * 14) * smooth(125, 55, de);
+  if (dd < 110) h += (fbm(x * 0.022 + 40, z * 0.022) - 0.42) * 11 * smooth(110, 55, dd);
+  const de = dist(x, z, W.ironreach[0], W.ironreach[1]);
+  if (de < 95) h += (4 + (fbm(x * 0.028, z * 0.028 - 30) - 0.45) * 12) * smooth(95, 45, de);
+  // the Greyspine: a mountain ridge down the middle of the vale, crossed at a single saddle
+  {
+    const rx = W.ridgeX[0] + (fbm(z * 0.006, 3.1) - 0.5) * 70, d = Math.abs(x - rx);
+    if (d < 95) {
+      const ridge = (34 + (fbm(x * 0.03, z * 0.03 + 17) - 0.5) * 22) * smooth(95, 22, d);
+      const pass = smooth(48, 16, Math.abs(z - W.pass[1])); // the saddle: low and wide enough for the road
+      h += ridge * (1 - pass * 0.88);
+    }
+  }
   const df = dist(x, z, W.fenwick[0], W.fenwick[1]);
   if (df < 95) h = Math.max(1, h - 2.8 * smooth(95, 40, df));
   const dm = dist(x, z, W.sunmeadow[0], W.sunmeadow[1]);
   if (dm < 110) h = h + (3.5 - h) * 0.45 * smooth(110, 55, dm);
   // mountains around the edge of the vale
   const e = Math.max(Math.abs(x - CX) - (SIZE_X / 2 - 80), Math.abs(z - CZ) - (SIZE_Z / 2 - 80));
-  if (e > 0) h += Math.pow(e / 40, 2) * 28 + (fbm(x * 0.05, z * 0.05) - 0.5) * 6 * smooth(0, 30, e);
+  // (except along the sea in the north-west, which stays open to the horizon)
+  if (e > 0) h += (Math.pow(e / 40, 2) * 28 + (fbm(x * 0.05, z * 0.05) - 0.5) * 6 * smooth(0, 30, e)) * smooth(15, 90, seaSD(x, z));
   h = flatten(h, x, z, 0, 0, 42, 68, 3.5);
   h = flatten(h, x, z, FARM[0], FARM[1], 48, 75, 4);
   h = flatten(h, x, z, CAMP[0], CAMP[1], 26, 42, 4.5);
@@ -109,22 +116,35 @@ function rawHeight(x, z) {
   h = flatten(h, x, z, W.thornwick[0], W.thornwick[1], 20, 32, 5);
   h = flatten(h, x, z, W.watchtower[0], W.watchtower[1], 9, 16, heightAtRidge());
   h = flatten(h, x, z, W.stones[0], W.stones[1], 11, 19, 6.5);
-  // Valcrest: a plateau for the city, a mound for the keep, and the sunken Undercroft
-  h = flatten(h, x, z, CITY.x, CITY.z, CITY.r + 4, CITY.r + 26, CITY.ground);
-  h = flatten(h, x, z, KEEP[0], KEEP[1], 17, 26, CITY.ground + 3.5);
-  h = flatten(h, x, z, UNDER[0], UNDER[1], 6, 10.5, CITY.ground - 3.8);
+  // Valcrest: three terraces inside the walls (cityplan.js), a mound for the keep, the sunken Undercroft
+  const lx = x - CITY.x, lz = z - CITY.z;
+  if (Math.abs(lx) < 240 && Math.abs(lz) < 240) {
+    const wsd = wallSD(lx, lz);
+    if (wsd < 28) h += (cityGround(lx, lz) - h) * smooth(28, 5, wsd);
+    h = flatten(h, x, z, KEEP[0], KEEP[1], 13, 20, LEVEL.up + 3);
+    h = flatten(h, x, z, UNDER[0], UNDER[1], 6, 10.5, LEVEL.low - 3.8);
+  }
   const rd = roadDist(x, z);
   if (rd < 6) h = h * 0.7 + (h * 0.7 + 1.2) * 0.3 * smooth(6, 1, rd) + h * 0.3 * (1 - smooth(6, 1, rd));
   // lake basin
   const dl = dist(x, z, LAKE.x, LAKE.z);
   if (dl < 62) { const t = smooth(62, 28, dl); h = h * (1 - t) + (-4.5) * t; }
+  // the sea and the harbour: quays drop straight into deep water inside the city; outside, beaches
+  // shelve into the sound, which gets deep further out
+  const ws = cityWaterSD(x, z);
+  if (ws < 18) {
+    const inCity = wallSD(lx, lz) < 6;
+    if (!inCity && ws > 0) h += (0.8 - h) * smooth(18, 0, ws) * 0.85;
+    if (ws < 0) h += (-4.6 - h) * smooth(0, inCity ? -2.5 : -20, ws);
+    if (ws < -20) h += (-9 - h) * smooth(-20, -90, ws);
+  }
   // quarry pit
   const dq = dist(x, z, QUARRY.x, QUARRY.z);
   if (dq < 46) { const t = smooth(46, 27, dq); h = h * (1 - t) + (-3) * t; }
   return h;
 }
 /** The old watchtower stands on the ridge's shoulder. */
-function heightAtRidge() { return 15; }
+function heightAtRidge() { return 9; }
 
 // ---------- height grid ----------
 /** Samples per row of the height grid. */
@@ -132,7 +152,18 @@ export const ROW = NX + 1;
 export const heights = new Float32Array(ROW * (NZ + 1));
 for (let j = 0; j <= NZ; j++) for (let i = 0; i <= NX; i++) heights[j * ROW + i] = rawHeight(X0 + i * STEP, Z0 + j * STEP);
 
+// decks (the harbour bridge and the piers) you can stand on above the water
+let DX0 = 1e9, DX1 = -1e9, DZ0 = 1e9, DZ1 = -1e9;
+for (const d of DECKS) { DX0 = Math.min(DX0, d[0]); DZ0 = Math.min(DZ0, d[1]); DX1 = Math.max(DX1, d[2]); DZ1 = Math.max(DZ1, d[3]); }
 export function heightAt(x, z) {
+  const g = groundHeight(x, z);
+  if (x < DX0 || x > DX1 || z < DZ0 || z > DZ1) return g;
+  let h = g;
+  for (const d of DECKS) if (x >= d[0] && x <= d[2] && z >= d[1] && z <= d[3]) h = Math.max(h, d[4](x, z));
+  return h;
+}
+/** The bare terrain, ignoring decks (what the terrain mesh is built from). */
+export function groundHeight(x, z) {
   const fx = (x - X0) / STEP, fz = (z - Z0) / STEP;
   let i = Math.floor(fx), j = Math.floor(fz);
   if (i < 0) i = 0; if (j < 0) j = 0; if (i > NX - 1) i = NX - 1; if (j > NZ - 1) j = NZ - 1;
@@ -142,7 +173,7 @@ export function heightAt(x, z) {
   if (u + v <= 1) return a + (b - a) * u + (c - a) * v;
   return d + (c - d) * (1 - u) + (b - d) * (1 - v);
 }
-export function isWater(x, z) { return dist(x, z, LAKE.x, LAKE.z) < LAKE.r + 2 && heightAt(x, z) < WATER_Y - 0.1; }
+export function isWater(x, z) { return (dist(x, z, LAKE.x, LAKE.z) < LAKE.r + 2 || cityWaterSD(x, z) < 2) && heightAt(x, z) < WATER_Y - 0.1; }
 
 export function regionAt(x, z) {
   let best = null, bd = 1e9;

@@ -3,11 +3,11 @@
 A small single-player browser RPG in the style of classic MMO starter zones. You get one
 zone with a walled capital city, two classes, 24 quests, levels 1–10, and two elite bosses.
 
-The vale is 1,400 by 900 yards: about three minutes' run from east to west. Ashford sits in the middle and Valcrest
-to the north. Around them are Greywood and the Barrow Downs to the west, Pinewatch Ridge in the north-west,
-Fenwick Hollow and the Redmask Hideout in the south-west, Mirrormere Lake and Sunmeadow in the south, Millbrook
-Farms and Brambleback Camp to the east, and Thornwick Ruins, Rustclaw Quarry and the Eastreach Hills in the
-north-east.
+The vale is 1,400 by 900 yards: about three minutes' run from east to west. Ashford and the starter lands lie in the
+east: Greywood, Millbrook Farms, Mirrormere Lake, Sunmeadow, Fenwick Hollow, Brambleback Camp and Thornwick Ruins. The
+Greyspine, a mountain ridge, runs down the middle and is crossed at one guarded pass. Beyond it, in the west, are the
+harder lands (Pinewatch Woods, the Barrow Downs, Rustclaw Quarry, the Ironreach Hills, the Redmask Hideout) and the
+capital, Valcrest, on the shore of Westmere Sound in the north-west corner.
 
 ## Run locally
 
@@ -64,8 +64,11 @@ from `localhost` doesn't carry over to the hosted version. Controllers work too,
 
 ## Valcrest, the capital
 
-Take the north road out of Ashford (Marshal Hendry sends you there after *Wolves at the Gate*). The walled
-city is 360 yards across, with avenues, a ring road and a few hundred houses. Its districts are:
+Take the west road out of Ashford, over Greyspine Pass (Marshal Hendry sends you there after *Wolves at the Gate*).
+Valcrest wraps around a bay of the sound: a waterfront of quays, piers and slipways, a wharf on a peninsula, and an
+island fort with a lighthouse at the end of a long bridge. Its walls run round the landward sides; inside, the city
+climbs in three terraces from Lowtown and the harbour up to Crownhill and the keep, through a tangle of crooked
+streets and several hundred houses. Its districts are:
 
 - the Crown Plaza, with its fountain and market stalls
 - the Cathedral of the Dawn
@@ -179,7 +182,8 @@ The simulation (`js/sim/`):
 - `terrain.js` holds the terrain height, water, roads, regions, and the collision shapes.
 - `bots.js` holds the simulated players: AI, chat, and reactions.
 - `crafting.js` holds the professions: herb and ore nodes, gathering, skill-ups, trainers, and crafting.
-- `city.js` holds Valcrest's population (citizens, guards, kids, bard) and the street graph and routing.
+- `cityplan.js` generates Valcrest's plan from a fixed seed: walls, bay, terraces, blocks, streets, piers, slipways, and the bridge.
+- `city.js` holds Valcrest's population (citizens, guards, kids, bard) and routing along the streets.
 - `events.js` is how the simulation reports what happens.
 
 The browser client (`js/`):
