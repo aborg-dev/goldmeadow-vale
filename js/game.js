@@ -995,31 +995,31 @@ function glyphGeometry(ch) {
   if (MARKER_GEO[ch]) return MARKER_GEO[ch];
   const shapes = [];
   if (ch === '!') {
+    // slim tapered stroke with a rounded top
     const stem = new THREE.Shape();
-    stem.moveTo(-0.15, 0.95); stem.lineTo(0.15, 0.95); stem.lineTo(0.075, 0.28); stem.lineTo(-0.075, 0.28); stem.closePath();
+    stem.moveTo(-0.045, 0.34); stem.lineTo(0.045, 0.34); stem.lineTo(0.085, 0.86);
+    stem.absarc(0, 0.86, 0.085, 0, Math.PI, false);
+    stem.lineTo(-0.045, 0.34);
     shapes.push(stem);
   } else {
-    // the hook: a thick arc from the left, over the top, down to the middle
-    const cy = 0.66, R = 0.3, r = 0.15, a0 = Math.PI * 1.08, a1 = -Math.PI / 2;
+    // a slender hook from the left, over the top, curling down to a short stem
+    const cy = 0.7, R = 0.24, r = 0.155, a0 = Math.PI * 1.05, a1 = -Math.PI * 0.5;
     const hook = new THREE.Shape();
     hook.moveTo(Math.cos(a0) * R, cy + Math.sin(a0) * R);
     hook.absarc(0, cy, R, a0, a1, true);
-    hook.lineTo(Math.cos(a1) * r, cy + Math.sin(a1) * r);
+    hook.lineTo(0.045, 0.36); hook.lineTo(-0.045, 0.36); hook.lineTo(-0.045, cy - r);
     hook.absarc(0, cy, r, a1, a0, false);
-    hook.closePath();
-    const stem = new THREE.Shape();
-    stem.moveTo(-0.075, 0.42); stem.lineTo(0.075, 0.42); stem.lineTo(0.075, 0.27); stem.lineTo(-0.075, 0.27); stem.closePath();
-    shapes.push(hook, stem);
+    hook.absarc(Math.cos(a0) * (R + r) / 2, cy + Math.sin(a0) * (R + r) / 2, (R - r) / 2, a0 + Math.PI, a0, false); // round the tail
+    shapes.push(hook);
   }
-  const dot = new THREE.Shape(); dot.absarc(0, 0.1, 0.1, 0, Math.PI * 2, false); shapes.push(dot);
-  const g = new THREE.ExtrudeGeometry(shapes, { depth: 0.24, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.035, bevelSegments: 2, curveSegments: 14 });
-  g.translate(0, -0.45, -0.12); g.computeVertexNormals();
+  const dot = new THREE.Shape(); dot.absarc(0, 0.14, 0.075, 0, Math.PI * 2, false); shapes.push(dot);
+  const g = new THREE.ExtrudeGeometry(shapes, { depth: 0.06, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.018, bevelSegments: 3, curveSegments: 20 });
+  g.translate(0, -0.5, -0.03); g.computeVertexNormals();
   return (MARKER_GEO[ch] = g);
 }
 const MARKER_MAT = {
-  gold: new THREE.MeshLambertMaterial({ color: 0xffd23a, emissive: 0xc88a00, emissiveIntensity: 1.25 }),
-  grey: new THREE.MeshLambertMaterial({ color: 0xa8a8a8, emissive: 0x3a3a3a }),
-  outline: new THREE.MeshBasicMaterial({ color: 0x1a1206, side: THREE.BackSide }),
+  gold: new THREE.MeshLambertMaterial({ color: 0xffd44a, emissive: 0xd89400, emissiveIntensity: 1.1 }),
+  grey: new THREE.MeshLambertMaterial({ color: 0xc8c8c8, emissive: 0x5a5a5a }),
 };
 const MARKER_KIND = { avail: ['!', 'gold'], done: ['?', 'gold'], prog: ['?', 'grey'], low: ['!', 'grey'] };
 function makeMarker() {
@@ -1028,11 +1028,10 @@ function makeMarker() {
   for (const ch of ['!', '?']) {
     const sub = new THREE.Group();
     const body = new THREE.Mesh(glyphGeometry(ch), MARKER_MAT.gold);
-    const line = new THREE.Mesh(glyphGeometry(ch), MARKER_MAT.outline); line.scale.setScalar(1.1);
-    sub.add(line, body); sub.userData.body = body;
+    sub.add(body); sub.userData.body = body;
     g.add(sub); g.userData.glyphs[ch] = sub;
   }
-  g.scale.setScalar(1.15);
+  g.scale.setScalar(1.3);
   return g;
 }
 function setMarker(m, kind) {
@@ -1094,7 +1093,7 @@ function updateNPC(n, dt) {
   if (n.marker.visible) {
     const s = n.mesh.scale.x;
     n.marker.position.y = (n.model.height + 1.0 + Math.sin(G.t * 2.5) * 0.1) / s;
-    n.marker.rotation.y = G.t * 1.5 - n.mesh.rotation.y; // spin in world space, independent of where the NPC faces
+    n.marker.rotation.y = G.t * 0.9 - n.mesh.rotation.y; // spin in world space, independent of where the NPC faces
   }
 }
 
