@@ -167,6 +167,46 @@ export const ITEMS = {
   starweave_slippers: { name: 'Starweave Slippers', q: 'uncommon', slot: 'feet', cls: 'mage', armor: 11, stats: { int: 5, sta: 2 }, sell: 210, icon: 'boots:#5a6ad8' },
   watch_blade: { name: 'Blade of the City Watch', q: 'rare', slot: 'weapon', cls: 'warrior', wpn: [15, 25, 2.6], stats: { str: 4, sta: 3 }, sell: 520, icon: 'sword:#9ab8ff' },
   spire_staff: { name: 'Staff of the Starry Spire', q: 'rare', slot: 'weapon', cls: 'mage', wpn: [9, 16, 3.0], stats: { int: 7, sta: 3 }, sell: 520, icon: 'staff:#9ab8ff' },
+  // ---- professions: gathered materials ----
+  meadowsweet: { name: 'Meadowsweet', q: 'common', stack: 20, sell: 8, icon: 'herb:#f0e8a0', trade: true },
+  bramblethorn: { name: 'Bramblethorn', q: 'common', stack: 20, sell: 12, icon: 'herb:#b04a6a', trade: true },
+  mirror_lily: { name: 'Mirror Lily', q: 'common', stack: 20, sell: 18, icon: 'herb:#9ad8ff', trade: true },
+  duskcap: { name: 'Duskcap', q: 'common', stack: 20, sell: 22, icon: 'mushroom:#7a5ab0', trade: true },
+  emberroot: { name: 'Emberroot', q: 'common', stack: 20, sell: 30, icon: 'herb:#ff7a2a', trade: true },
+  copper_ore: { name: 'Copper Ore', q: 'common', stack: 20, sell: 10, icon: 'ore:#d07a3a', trade: true },
+  tin_ore: { name: 'Tin Ore', q: 'common', stack: 20, sell: 16, icon: 'ore:#c8ccd4', trade: true },
+  iron_ore: { name: 'Iron Ore', q: 'common', stack: 20, sell: 26, icon: 'ore:#8a6a5a', trade: true },
+  rough_stone: { name: 'Rough Stone', q: 'common', stack: 20, sell: 3, icon: 'ore:#9a968a', trade: true },
+  linen_scrap: { name: 'Linen Scrap', q: 'common', stack: 20, sell: 6, icon: 'cloth:#e8dcc0', trade: true },
+  // ---- professions: refined materials & supplies ----
+  copper_bar: { name: 'Copper Bar', q: 'common', stack: 20, sell: 20, icon: 'ingot:#d07a3a', trade: true },
+  bronze_bar: { name: 'Bronze Bar', q: 'common', stack: 20, sell: 40, icon: 'ingot:#c8a050', trade: true },
+  iron_bar: { name: 'Iron Bar', q: 'common', stack: 20, sell: 60, icon: 'ingot:#9aa0a8', trade: true },
+  linen_bolt: { name: 'Bolt of Linen', q: 'common', stack: 20, sell: 16, icon: 'bolt_cloth:#e8dcc0', trade: true },
+  empty_vial: { name: 'Empty Vial', q: 'common', stack: 20, buy: 10, sell: 2, icon: 'flask:#cde', trade: true },
+  coarse_thread: { name: 'Coarse Thread', q: 'common', stack: 20, buy: 20, sell: 5, icon: 'spool:#d8c8a0', trade: true },
+  mining_pick: { name: 'Mining Pick', q: 'common', stack: 1, buy: 120, sell: 25, icon: 'pick:#999', desc: 'Lets you mine ore veins (keep it in your bags).' },
+  // ---- alchemy products ----
+  elixir_str: { name: 'Elixir of Ox Strength', q: 'common', stack: 10, sell: 40, icon: 'flask:#e05a2a', use: { elixir: { str: 8 }, dur: 1800 }, desc: 'Increases Strength by 8 for 30 min.' },
+  elixir_int: { name: 'Elixir of Clear Thought', q: 'common', stack: 10, sell: 40, icon: 'flask:#5a8aff', use: { elixir: { int: 8 }, dur: 1800 }, desc: 'Increases Intellect by 8 for 30 min.' },
+  elixir_sta: { name: 'Elixir of Fortitude', q: 'uncommon', stack: 10, sell: 70, minLevel: 6, icon: 'flask:#d8b44a', use: { elixir: { sta: 12 }, dur: 1800 }, desc: 'Increases Stamina by 12 for 30 min.' },
+  mana_draught: { name: 'Mana Draught', q: 'common', stack: 10, sell: 45, minLevel: 4, icon: 'flask:#3a7aff', use: { mana: 260, potion: true }, desc: 'Instantly restores 260 mana. (1 min cooldown, shared with healing draughts)' },
+  // ---- blacksmithing products ----
+  copper_gauntlets: { name: 'Hammered Copper Gauntlets', q: 'common', slot: 'hands', cls: 'warrior', armor: 18, stats: { str: 1, sta: 1 }, minLevel: 3, sell: 60, icon: 'gloves:#d07a3a' },
+  copper_blade: { name: 'Copper Shortblade', q: 'common', slot: 'weapon', cls: 'warrior', wpn: [7, 12, 2.5], stats: { str: 1 }, minLevel: 3, sell: 80, icon: 'sword:#e0904a' },
+  bronze_helm: { name: 'Bronze Barbute', q: 'uncommon', slot: 'head', cls: 'warrior', armor: 34, stats: { str: 2, sta: 3 }, minLevel: 5, sell: 150, icon: 'helm:#c8a050' },
+  bronze_staff: { name: 'Bronze-Shod Staff', q: 'uncommon', slot: 'weapon', cls: 'mage', wpn: [7, 12, 3.0], stats: { int: 4, sta: 1 }, minLevel: 5, sell: 160, icon: 'staff:#e0b050' },
+  bronze_greaves: { name: 'Bronze Greaves', q: 'uncommon', slot: 'feet', cls: 'warrior', armor: 30, stats: { str: 2, sta: 2 }, minLevel: 6, sell: 170, icon: 'boots:#c8a050' },
+  iron_cuirass: { name: 'Ironbound Cuirass', q: 'uncommon', slot: 'chest', cls: 'warrior', armor: 80, stats: { str: 5, sta: 6 }, minLevel: 8, sell: 420, icon: 'chest:#9aa0a8' },
+  iron_warblade: { name: 'Tempered Iron Warblade', q: 'rare', slot: 'weapon', cls: 'warrior', wpn: [18, 30, 2.7], stats: { str: 6, sta: 4 }, minLevel: 9, sell: 650, icon: 'sword:#c8d8f0' },
+  // ---- tailoring products ----
+  linen_gloves: { name: 'Linen Handwraps', q: 'common', slot: 'hands', cls: 'mage', armor: 5, stats: { int: 2 }, minLevel: 2, sell: 40, icon: 'gloves:#e8dcc0' },
+  linen_hood: { name: 'Linen Cowl', q: 'common', slot: 'head', cls: 'mage', armor: 8, stats: { int: 3, sta: 1 }, minLevel: 4, sell: 70, icon: 'hood:#d8ccb0' },
+  linen_robe: { name: 'Stitched Linen Robe', q: 'uncommon', slot: 'chest', cls: 'mage', armor: 14, stats: { int: 5, sta: 2 }, minLevel: 5, sell: 140, icon: 'robe:#b8a888' },
+  dyed_trousers: { name: 'Bramble-Dyed Trousers', q: 'uncommon', slot: 'legs', cls: 'mage', armor: 12, stats: { int: 5, sta: 3 }, minLevel: 6, sell: 160, icon: 'pants:#8a3a5a' },
+  dusk_slippers: { name: 'Duskwoven Slippers', q: 'uncommon', slot: 'feet', cls: 'mage', armor: 10, stats: { int: 5, sta: 3 }, minLevel: 7, sell: 190, icon: 'boots:#5a3a8a' },
+  ember_vestments: { name: 'Emberstitched Vestments', q: 'rare', slot: 'chest', cls: 'mage', armor: 24, stats: { int: 10, sta: 6 }, minLevel: 9, sell: 620, icon: 'robe:#c8401a' },
+  padded_jerkin: { name: 'Padded Linen Jerkin', q: 'common', slot: 'chest', armor: 22, stats: { sta: 3 }, minLevel: 3, sell: 70, icon: 'chest:#c8b898' },
 };
 
 export const GREEN_POOL = ['brigand_hood', 'meadow_sandals', 'gnarled_staff', 'militia_axe', 'wolfhide_grips', 'scholar_gloves', 'patchwork_legs', 'reinforced_vest'];
@@ -224,9 +264,9 @@ export const NPCS = {
     greet: 'Ashford stands, but only just. The wolves grow bold, the Redmask gang raids our farms, and the quarry has gone silent. We need every able hand.' },
   oda: { name: 'Oda Fernwhistle', title: 'Tanner', pos: [-21, 4], rot: Math.PI / 2, colors: { shirt: 0x7a5a30, pants: 0x4a3a26, skin: 0xc8946c, hair: 0x222222 },
     greet: 'Mind the drying racks, dear. Good hides are hard to come by these days.' },
-  gerta: { name: 'Gerta Hollowell', title: 'Provisioner', pos: [9, 9], rot: Math.PI, colors: { shirt: 0x8a6a3a, pants: 0x5a3a26, skin: 0xe0b08a, hair: 0xaa5522 }, vendor: ['bread', 'water', 'roast', 'cider', 'potion'],
+  gerta: { name: 'Gerta Hollowell', title: 'Provisioner', pos: [9, 9], rot: Math.PI, colors: { shirt: 0x8a6a3a, pants: 0x5a3a26, skin: 0xe0b08a, hair: 0xaa5522 }, vendor: ['bread', 'water', 'roast', 'cider', 'potion', 'empty_vial', 'coarse_thread'],
     greet: 'Fresh bread, cool water, and a draught or two for the brave. What can I get you?' },
-  harlan: { name: 'Harlan Steelbrow', title: 'Blacksmith', pos: [16, -4], rot: 0, colors: { shirt: 0x3a3a3a, pants: 0x2a2a2a, skin: 0xb07a55, hair: 0x111111 }, weapon: 'hammer', vendor: ['iron_sword', 'oak_staff', 'padded_cap', 'leather_boots'],
+  harlan: { name: 'Harlan Steelbrow', title: 'Blacksmith', pos: [16, -4], rot: 0, colors: { shirt: 0x3a3a3a, pants: 0x2a2a2a, skin: 0xb07a55, hair: 0x111111 }, weapon: 'hammer', vendor: ['iron_sword', 'oak_staff', 'padded_cap', 'leather_boots', 'mining_pick'],
     greet: "Steel's honest. Can't say the same for most folk. Looking to buy?" },
   bram: { name: 'Farmer Bram', title: '', pos: [122, 38], rot: Math.PI / 2, colors: { shirt: 0x9a8a5a, pants: 0x4a5a7a, skin: 0xd9a77f, hair: 0x8a6a3a, hat: 0xc8b070 },
     greet: "Them Redmasks took near everything that wasn't nailed down. And the boars got the rest." },
@@ -249,11 +289,11 @@ export const NPCS = {
     greet: 'Welcome to the Copper Kettle! Sit, eat, and do not mind the bard, he only knows four songs.' },
   pip: { name: 'Pip', title: 'Street Urchin', pos: cp(-3, 15.5), rot: Math.PI, scale: 0.62, colors: { shirt: 0x7a6a4a, pants: 0x4a3a2a, skin: 0xe8b890, hair: 0x8a5a2a },
     greet: 'You got a copper? No? Then maybe you got two minutes to help a fella out.' },
-  hale: { name: 'Gideon Hale', title: 'Weaponsmith', pos: cp(-6, 34), rot: Math.PI / 2, colors: { shirt: 0x3a3a3a, pants: 0x2a2a2a, skin: 0xc8946c, hair: 0x555555, beard: 0x555555 }, weapon: 'hammer', vendor: ['iron_sword', 'oak_staff', 'steel_broadsword', 'runed_staff'],
+  hale: { name: 'Gideon Hale', title: 'Weaponsmith', pos: cp(-6, 34), rot: Math.PI / 2, colors: { shirt: 0x3a3a3a, pants: 0x2a2a2a, skin: 0xc8946c, hair: 0x555555, beard: 0x555555 }, weapon: 'hammer', vendor: ['iron_sword', 'oak_staff', 'steel_broadsword', 'runed_staff', 'mining_pick'],
     greet: 'Valcrest steel, folded and tempered. Better than anything you will find out in the farmlands.' },
-  sabine: { name: 'Sabine Loomwright', title: 'Clothier & Armorer', pos: cp(6, 36), rot: -Math.PI / 2, colors: { shirt: 0x5a3a8a, pants: 0x3a2a4a, skin: 0xf0c8a0, hair: 0x1a1a1a }, vendor: ['padded_cap', 'leather_boots', 'mail_leggings', 'silk_trousers'],
+  sabine: { name: 'Sabine Loomwright', title: 'Clothier & Armorer', pos: cp(6, 36), rot: -Math.PI / 2, colors: { shirt: 0x5a3a8a, pants: 0x3a2a4a, skin: 0xf0c8a0, hair: 0x1a1a1a }, vendor: ['padded_cap', 'leather_boots', 'mail_leggings', 'silk_trousers', 'coarse_thread'],
     greet: 'Silk, wool, and good honest mail. Let me guess, you would like something that is not covered in wolf hair?' },
-  ilsa: { name: 'Ilsa Brightwater', title: 'Alchemist', pos: cp(8.0, -4.3), rot: 2.06, colors: { shirt: 0x2a6a5a, pants: 0x2a3a3a, skin: 0xe0b08a, hair: 0xd8c89a }, vendor: ['potion', 'greater_potion', 'water', 'cider'],
+  ilsa: { name: 'Ilsa Brightwater', title: 'Alchemist', pos: cp(8.0, -4.3), rot: 2.06, colors: { shirt: 0x2a6a5a, pants: 0x2a3a3a, skin: 0xe0b08a, hair: 0xd8c89a }, vendor: ['potion', 'greater_potion', 'water', 'cider', 'empty_vial'],
     greet: 'Draughts and tonics, brewed fresh this morning. Mostly fresh. Do not drink the green one.' },
 };
 
@@ -392,3 +432,74 @@ export const REGIONS = [
 export const ZONE_NAME = 'Goldmeadow Vale';
 export const GRAVEYARD = [14, -24];
 export const START_POS = [0, 14];
+
+// ---------------- professions ----------------
+export const PROFESSIONS = {
+  herbalism: { name: 'Herbalism', kind: 'gather', icon: 'herb:#7cd84a', desc: 'Gather herbs from meadows, forests and shores.' },
+  mining: { name: 'Mining', kind: 'gather', icon: 'pick:#c8c8c8', desc: 'Mine ore veins. Requires a Mining Pick in your bags.' },
+  alchemy: { name: 'Alchemy', kind: 'craft', icon: 'flask:#9a6aff', desc: 'Brew potions and elixirs from herbs.' },
+  blacksmithing: { name: 'Blacksmithing', kind: 'craft', icon: 'anvil:#b8b8c0', desc: 'Smelt ore and forge plate armor and weapons. Requires a forge or anvil nearby.' },
+  tailoring: { name: 'Tailoring', kind: 'craft', icon: 'spool:#e8c890', desc: 'Weave linen scraps into cloth and sew it into armor.' },
+};
+/** Ranks: who teaches them, the cost, and the skill cap they unlock. */
+export const PROF_RANKS = [
+  { name: 'Apprentice', max: 50, cost: 100, level: 1 },
+  { name: 'Journeyman', max: 100, cost: 1000, level: 5, minSkill: 45 },
+];
+export const TRAINERS = {
+  oda: { profs: ['herbalism', 'tailoring'], rank: 0 },
+  harlan: { profs: ['mining', 'blacksmithing'], rank: 0 },
+  gerta: { profs: ['alchemy'], rank: 0 },
+  ilsa: { profs: ['herbalism', 'alchemy'], rank: 1 },
+  hale: { profs: ['mining', 'blacksmithing'], rank: 1 },
+  sabine: { profs: ['tailoring'], rank: 1 },
+};
+/** Gatherable nodes and where they grow. skill = required skill; colour thresholds follow at +10/+20/+30. */
+export const NODES = {
+  meadowsweet: { name: 'Meadowsweet', prof: 'herbalism', skill: 1, item: 'meadowsweet', model: 'herb', color: 0xf0e8a0, n: 22, areas: [[0, 0, 30, 110]] },
+  bramblethorn: { name: 'Bramblethorn', prof: 'herbalism', skill: 15, item: 'bramblethorn', model: 'bramble', color: 0xb04a6a, n: 16, areas: [[110, 60, 0, 70], [-90, -20, 20, 50]] },
+  mirror_lily: { name: 'Mirror Lily', prof: 'herbalism', skill: 35, item: 'mirror_lily', model: 'lily', color: 0x9ad8ff, n: 12, areas: [[10, 175, 38, 60]] },
+  duskcap: { name: 'Duskcap', prof: 'herbalism', skill: 45, item: 'duskcap', model: 'mushroom', color: 0x7a5ab0, n: 16, areas: [[-150, -20, 0, 85], [-165, 165, 20, 55]] },
+  emberroot: { name: 'Emberroot', prof: 'herbalism', skill: 65, item: 'emberroot', model: 'ember', color: 0xff7a2a, n: 10, areas: [[160, -160, 40, 62]] },
+  copper_vein: { name: 'Copper Vein', prof: 'mining', skill: 1, item: 'copper_ore', model: 'ore', color: 0xd07a3a, n: 18, areas: [[-40, 60, 20, 70], [60, -60, 10, 50], [-60, -60, 10, 40]] },
+  tin_vein: { name: 'Tin Vein', prof: 'mining', skill: 30, item: 'tin_ore', model: 'ore', color: 0xc8ccd4, n: 12, areas: [[160, 110, 0, 50], [120, -110, 0, 30], [190, 15, 35, 55]] },
+  iron_deposit: { name: 'Iron Deposit', prof: 'mining', skill: 60, item: 'iron_ore', model: 'ore', color: 0x8a5a4a, n: 12, areas: [[160, -160, 0, 44], [-165, 165, 30, 60]] },
+};
+/**
+ * Recipes. req = skill needed; colours (orange/yellow/green/grey) at req, +10, +20, +30.
+ * station: 'forge' (near an anvil/forge) or null.
+ */
+export const RECIPES = {
+  // alchemy
+  a_heal: { prof: 'alchemy', name: 'Minor Healing Draught', req: 1, out: 'potion', n: 1, mats: { meadowsweet: 1, empty_vial: 1 }, time: 2 },
+  a_str: { prof: 'alchemy', name: 'Elixir of Ox Strength', req: 15, out: 'elixir_str', n: 1, mats: { bramblethorn: 2, empty_vial: 1 }, time: 2 },
+  a_int: { prof: 'alchemy', name: 'Elixir of Clear Thought', req: 25, out: 'elixir_int', n: 1, mats: { meadowsweet: 1, bramblethorn: 1, empty_vial: 1 }, time: 2 },
+  a_mana: { prof: 'alchemy', name: 'Mana Draught', req: 40, out: 'mana_draught', n: 1, mats: { mirror_lily: 2, empty_vial: 1 }, time: 2 },
+  a_greater: { prof: 'alchemy', name: 'Healing Draught', req: 50, out: 'greater_potion', n: 1, mats: { duskcap: 1, bramblethorn: 1, empty_vial: 1 }, time: 2.5 },
+  a_sta: { prof: 'alchemy', name: 'Elixir of Fortitude', req: 70, out: 'elixir_sta', n: 1, mats: { duskcap: 2, emberroot: 1, empty_vial: 1 }, time: 2.5 },
+  // blacksmithing
+  b_copper: { prof: 'blacksmithing', name: 'Smelt Copper', req: 1, out: 'copper_bar', n: 1, mats: { copper_ore: 1 }, time: 1.5, station: 'forge' },
+  b_gaunt: { prof: 'blacksmithing', name: 'Hammered Copper Gauntlets', req: 5, out: 'copper_gauntlets', n: 1, mats: { copper_bar: 4 }, time: 3, station: 'forge' },
+  b_blade: { prof: 'blacksmithing', name: 'Copper Shortblade', req: 15, out: 'copper_blade', n: 1, mats: { copper_bar: 6, rough_stone: 2 }, time: 3, station: 'forge' },
+  b_bronze: { prof: 'blacksmithing', name: 'Smelt Bronze', req: 30, out: 'bronze_bar', n: 2, mats: { copper_bar: 1, tin_ore: 1 }, time: 1.5, station: 'forge' },
+  b_helm: { prof: 'blacksmithing', name: 'Bronze Barbute', req: 35, out: 'bronze_helm', n: 1, mats: { bronze_bar: 6 }, time: 3, station: 'forge' },
+  b_staff: { prof: 'blacksmithing', name: 'Bronze-Shod Staff', req: 40, out: 'bronze_staff', n: 1, mats: { bronze_bar: 4, linen_bolt: 1 }, time: 3, station: 'forge' },
+  b_greaves: { prof: 'blacksmithing', name: 'Bronze Greaves', req: 45, out: 'bronze_greaves', n: 1, mats: { bronze_bar: 5, linen_bolt: 1 }, time: 3, station: 'forge' },
+  b_iron: { prof: 'blacksmithing', name: 'Smelt Iron', req: 60, out: 'iron_bar', n: 1, mats: { iron_ore: 2 }, time: 1.5, station: 'forge' },
+  b_cuirass: { prof: 'blacksmithing', name: 'Ironbound Cuirass', req: 70, out: 'iron_cuirass', n: 1, mats: { iron_bar: 8, linen_bolt: 2 }, time: 4, station: 'forge' },
+  b_warblade: { prof: 'blacksmithing', name: 'Tempered Iron Warblade', req: 85, out: 'iron_warblade', n: 1, mats: { iron_bar: 10, emberroot: 2, rough_stone: 4 }, time: 4, station: 'forge' },
+  // tailoring
+  t_bolt: { prof: 'tailoring', name: 'Bolt of Linen', req: 1, out: 'linen_bolt', n: 1, mats: { linen_scrap: 2 }, time: 1.5 },
+  t_gloves: { prof: 'tailoring', name: 'Linen Handwraps', req: 5, out: 'linen_gloves', n: 1, mats: { linen_bolt: 2, coarse_thread: 1 }, time: 2.5 },
+  t_jerkin: { prof: 'tailoring', name: 'Padded Linen Jerkin', req: 15, out: 'padded_jerkin', n: 1, mats: { linen_bolt: 3, coarse_thread: 2 }, time: 3 },
+  t_hood: { prof: 'tailoring', name: 'Linen Cowl', req: 20, out: 'linen_hood', n: 1, mats: { linen_bolt: 3, coarse_thread: 1 }, time: 2.5 },
+  t_robe: { prof: 'tailoring', name: 'Stitched Linen Robe', req: 35, out: 'linen_robe', n: 1, mats: { linen_bolt: 4, coarse_thread: 2 }, time: 3 },
+  t_trousers: { prof: 'tailoring', name: 'Bramble-Dyed Trousers', req: 45, out: 'dyed_trousers', n: 1, mats: { linen_bolt: 4, coarse_thread: 2, bramblethorn: 1 }, time: 3 },
+  t_slippers: { prof: 'tailoring', name: 'Duskwoven Slippers', req: 60, out: 'dusk_slippers', n: 1, mats: { linen_bolt: 3, coarse_thread: 2, duskcap: 2 }, time: 3 },
+  t_vest: { prof: 'tailoring', name: 'Emberstitched Vestments', req: 80, out: 'ember_vestments', n: 1, mats: { linen_bolt: 6, coarse_thread: 3, emberroot: 2 }, time: 4 },
+};
+/** Humanoids drop linen; some mobs carry rough stone. */
+export const TRADE_DROPS = {
+  thug: [['linen_scrap', 0.55, 1, 2]], cutpurse: [['linen_scrap', 0.55, 1, 2]], enforcer: [['linen_scrap', 0.6, 1, 3]], vex: [['linen_scrap', 1, 3, 5]], fennic: [['linen_scrap', 1, 2, 4]],
+  goblin: [['linen_scrap', 0.35, 1, 1], ['rough_stone', 0.4, 1, 2]], geomancer: [['linen_scrap', 0.45, 1, 2]], grizzik: [['linen_scrap', 1, 2, 4]],
+};

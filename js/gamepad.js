@@ -15,8 +15,8 @@ const B = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 
 const ABILITY_BUTTONS = [B.RT, B.LT, B.UP, B.RIGHT, B.DOWN, B.LEFT, B.RB];
 export const PAD_LABELS = ['RT', 'LT', '↑', '→', '↓', '←', 'RB'];
 const DEADZONE = 0.2;
-const WIN_ORDER = ['deathWin', 'lootWin', 'npcWin', 'bagWin', 'charWin', 'questWin', 'helpWin', 'mapWin'];
-const FOCUSABLE = '.classCard, .btn, .npcOpt, .reward, .vItem, .lootItem, #bagGrid > .slot, .eqrow, .qlItem';
+const WIN_ORDER = ['deathWin', 'lootWin', 'npcWin', 'bagWin', 'charWin', 'questWin', 'profWin', 'helpWin', 'mapWin'];
+const FOCUSABLE = '.classCard, .btn, .npcOpt, .reward, .vItem, .lootItem, #bagGrid > .slot, .eqrow, .qlItem, .profHead, .recipe';
 
 const $ = (id) => document.getElementById(id);
 let hooks = null, prev = [], usingPad = false, winCycle = 0;
@@ -152,6 +152,7 @@ function interact() {
   for (const c of G.citizens || []) if (c.role === 'guard') consider('guard', c, 5);
   for (const m of G.mobs) if (m.dead && m.loot && m.mesh.visible) consider('loot', m, 6);
   for (const o of G.objects) if (objectUsable(o)) consider('obj', o, 5);
+  for (const n of G.nodes || []) if (objectUsable(n)) consider('obj', n, 5);
   if (best) {
     if (best.kind === 'npc') { setTarget(best.o); UI.openNpc(best.o); }
     else if (best.kind === 'guard') { setTarget(best.o); UI.openNpc(best.o); }
@@ -243,7 +244,7 @@ export function pollGamepad() {
     winCycle = 0;
   }
   if (pressed(B.X)) interact();
-  if (pressed(B.Y)) cycleTarget();
+  if (pressed(B.Y)) { if (lb) UI.toggleWindow('profWin'); else cycleTarget(); }
   if (pressed(B.START)) UI.toggleWindow(lb ? 'charWin' : 'bagWin');
   if (pressed(B.L3)) hooks.toggleAutorun();
   if (pressed(B.R3)) hooks.resetCamera();

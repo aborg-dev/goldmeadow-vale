@@ -278,6 +278,32 @@ export function sfx(name, opts = {}) {
     case 'error':
       osc(o, t, { type: 'triangle', f: 220, dur: 0.09, vol: 0.12 }); osc(o, t + 0.1, { type: 'triangle', f: 185, dur: 0.12, vol: 0.12 });
       break;
+    case 'herb': // rustling leaves
+      for (let i = 0; i < 6; i++) noise(o, t + i * 0.07 + Math.random() * 0.04, { dur: 0.09, a: 0.02, vol: 0.18, f: rnd(2500, 5000), q: 0.8 });
+      break;
+    case 'mine': // pick on rock
+      metal(o, t, 1700 * p, 0.25, 0.08, [1, 1.38, 2.2]);
+      noise(o, t, { dur: 0.07, vol: 0.5, f: 2400, q: 1.2 });
+      thump(o, t, 160, 70, 0.1, 0.35);
+      for (let i = 0; i < 3; i++) noise(o, t + 0.05 + Math.random() * 0.15, { dur: 0.03, vol: 0.12, type: 'highpass', f: 3000 });
+      break;
+    case 'smith': // hammer on anvil, three strikes
+      for (let i = 0; i < 3; i++) { metal(o, t + i * 0.45, 1250 * p, 0.6, 0.1, [1, 1.52, 2.33, 3.9]); thump(o, t + i * 0.45, 200, 80, 0.08, 0.25); }
+      noise(o, t + 1.2, { dur: 0.6, a: 0.05, vol: 0.18, type: 'highpass', f: 4000 }); // quench hiss
+      break;
+    case 'brew': // bubbling
+      for (let i = 0; i < 10; i++) osc(o, t + i * 0.12 + Math.random() * 0.05, { f: rnd(300, 600), f1: rnd(700, 1100), dur: 0.06, vol: 0.08 });
+      noise(o, t, { dur: 1.2, a: 0.2, vol: 0.06, type: 'lowpass', f: 600 });
+      break;
+    case 'sew': // snips and cloth
+      for (let i = 0; i < 3; i++) { noise(o, t + i * 0.5, { dur: 0.04, vol: 0.25, f: 5000, q: 3 }); noise(o, t + i * 0.5 + 0.08, { dur: 0.2, a: 0.03, vol: 0.12, f: 1500, q: 0.6 }); }
+      break;
+    case 'craftdone':
+      bell(o, t, 784, 0.4, 0.05); bell(o, t + 0.06, 1175, 0.5, 0.04);
+      break;
+    case 'skillup':
+      bell(o, t, 988, 0.6, 0.06); bell(o, t + 0.1, 1319, 0.8, 0.06);
+      break;
     case 'click': // soft wooden tick
       noise(o, t, { dur: 0.03, vol: 0.18, f: 2400, q: 3 }); osc(o, t, { f: 700, dur: 0.04, vol: 0.05 });
       break;

@@ -119,6 +119,7 @@ addEventListener('keydown', (e) => {
   if (k === 'c') UI.toggleWindow('charWin');
   if (k === 'l') UI.toggleWindow('questWin');
   if (k === 'm') UI.toggleWindow('mapWin');
+  if (k === 'k') UI.toggleWindow('profWin');
   if (k === 'h' || k === 'f1') { e.preventDefault(); UI.toggleWindow('helpWin'); }
   if (k === 'f') { if (G.target && G.target.kind === 'mob' && !G.target.dead) startAutoAttack(); }
   if (k === 'escape') escapeAction();
@@ -178,7 +179,7 @@ function pick(e) {
   return null;
 }
 function isVisible(o) { while (o) { if (!o.visible) return false; o = o.parent; } return true; }
-let hoverT = 0;
+let hoverT = 0, nodeTipShown = false;
 function hoverPick(e) {
   const now = performance.now(); if (now - hoverT < 80) return; hoverT = now;
   const h = pick(e);
@@ -189,6 +190,9 @@ function hoverPick(e) {
     else if (u.kind === 'mob') c = u.dead ? (u.loot ? 'grab' : '') : 'crosshair';
   } else if (h && h.object && objectUsable(h.object)) c = 'grab';
   canvas.style.cursor = c;
+  // tooltips for herb and ore nodes
+  if (h && h.object && h.object.kind === 'node') { UI.showTip(UI.nodeTip(h.object), e); nodeTipShown = true; }
+  else if (nodeTipShown) { UI.hideTip(); nodeTipShown = false; }
 }
 function clickPick(e, button) {
   const h = pick(e);

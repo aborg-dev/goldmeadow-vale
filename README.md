@@ -25,7 +25,7 @@ Progress saves automatically to `localStorage`.
 | Left-click / Right-click | Select / attack, talk, loot, collect |
 | Tab, F | Next enemy, start auto-attack |
 | 1–7 | Abilities |
-| B C L M H | Bags, Character, Quest log, Map, Help |
+| B C L M K H | Bags, Character, Quest log, Map, Professions, Help |
 | G | Toggle graphics quality (bloom, grass, shadow detail) |
 | N | Toggle music (the speaker button mutes all sound) |
 | F3 | FPS counter (frame time, draw calls, triangles) |
@@ -49,6 +49,22 @@ Undercroft rats, find a lost cat, track down a thief, and finally become *Champi
 
 Citizens run errands and chat, guards patrol, kids play tag, pigeons scatter, and the cathedral bells ring. Talk
 to any guard (right-click) for directions, which marks the destination on your minimap and map.
+
+## Professions
+
+There are two gathering professions and three crafting professions, each learned from a trainer:
+
+| Profession | What it does | Apprentice trainer (skill cap 50) | Journeyman trainer in Valcrest (skill cap 100) |
+|---|---|---|---|
+| Herbalism | Pick Meadowsweet, Bramblethorn, Mirror Lily, Duskcap, and Emberroot | Oda (Ashford) | Ilsa |
+| Mining | Mine copper, tin, and iron veins. Needs a Mining Pick from a blacksmith | Harlan (Ashford) | Gideon Hale |
+| Alchemy | Brew healing and mana draughts, plus 30-minute stat elixirs | Gerta (Ashford) | Ilsa |
+| Blacksmithing | Smelt bars and forge plate gear and weapons. Needs the Ashford smithy or the Valcrest forge | Harlan (Ashford) | Gideon Hale |
+| Tailoring | Weave linen (dropped by bandits and goblins) into cloth gear | Oda (Ashford) | Sabine |
+
+- **Skill-ups:** recipe and node names are colored by difficulty: orange, yellow, green, or gray (no more skill-ups).
+- **Journeyman:** this rank needs skill 45 and level 5.
+- **Tracking:** gathering nodes you can use show on the minimap. Open the professions window with **K** (or **LB + Y** on a controller).
 
 ## Look & atmosphere
 
@@ -113,6 +129,7 @@ When a window is open, the D-pad moves a highlight and A selects (for bag and ge
 - `css/style.css` holds the UI skin (panels, frames, bars, buttons). Fonts come from Google Fonts and fall back to system serif and sans fonts offline.
 - `js/icons.js` holds the inline, gradient-shaded SVG icons, so no emoji font is needed.
 - `js/bots.js` holds the simulated players: AI, chat, and reactions.
+- `js/crafting.js` holds the professions: herb and ore nodes, gathering, skill-ups, trainers, and crafting.
 - `js/city.js` holds Valcrest's population (citizens, guards, kids, bard, pigeons), its street graph and routing, bells, and fireworks.
 - `js/gamepad.js` holds controller input and menu navigation.
 - `js/main.js` holds the renderer, input, camera, the main loop, and character creation.

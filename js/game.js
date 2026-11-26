@@ -2,8 +2,9 @@
 import * as THREE from 'three';
 import {
   CLASSES, ABILITIES, ITEMS, MOBS, SPAWNS, OBJECT_SPAWNS, NPCS, QUESTS, QUEST_DROPS, GREEN_POOL,
-  XP_TABLE, MAX_LEVEL, SLOTS, GRAVEYARD, START_POS, LANDMARKS,
+  XP_TABLE, MAX_LEVEL, SLOTS, GRAVEYARD, START_POS, LANDMARKS, TRADE_DROPS,
 } from './data.js';
+import { spawnNodes, updateNodes, startGather, finishGather, canGather, finishCraft } from './crafting.js';
 import { spawnCity, updateCity, celebrate } from './city.js';
 import { heightAt, collide, isWater, WATER_Y, LAKE, roadDist } from './world.js';
 import { makeHumanoid, makeModelFor, animateModel, flinch } from './models.js';
@@ -97,7 +98,7 @@ export function createPlayer(save) {
     kind: 'player', name: save.name, cls, level: save.level || 1, xp: save.xp || 0, money: save.money ?? 0,
     bag: save.bag || new Array(20).fill(null), equip: save.equip || { ...C.start }, quests: save.quests || {}, done: save.done || [],
     radius: 0.5, vy: 0, onGround: true, nextSwing: 0, autoAttack: false, gcdEnd: 0, cds: {}, lastManaSpend: -10,
-    lastCombat: -100, potionCd: 0, swimming: false, inCombat: false, faction: 'friendly', title: save.title || null,
+    lastCombat: -100, potionCd: 0, swimming: false, inCombat: false, faction: 'friendly', title: save.title || null, prof: save.prof || {},
   });
   if (!save.bag) { addItemTo(p, 'bread', 5); if (cls === 'mage') addItemTo(p, 'water', 5); addItemTo(p, 'potion', 1); }
   if (!save.money) p.money = save.money ?? 0;
@@ -150,6 +151,7 @@ export function recalcStats() {
     s.armor += it.armor || 0;
     for (const k in it.stats || {}) s[k] += it.stats[k];
   }
+  for (const a of p.auras) for (const k in a.stats || {}) s[k] += a.stats[k];
   s.str = Math.floor(s.str); s.sta = Math.floor(s.sta); s.int = Math.floor(s.int);
   s.ap = s.str * 2 + p.auras.reduce((a, x) => a + (x.ap || 0), 0);
   s.sp = Math.floor(s.int * 0.6);
@@ -336,6 +338,8 @@ function meleeAbility(p, t, dmg, name) {
 function finishCast() {
   const p = G.player, c = p.cast; p.cast = null; UI.castBar(null); stopCast();
   if (c.id === '_collect') { collectObject(c.obj); return; }
+  if (c.id === '_gather') { finishGather(c.node); return; }
+  if (c.id === '_craft') { finishCraft(c.recipe); return; }
   const ab = ABILITIES[c.id], t = c.target;
   if (t && (t.dead || t.state === 'evade')) return err('Invalid target');
   if (t && dist2d(p.pos, t.pos) > ab.range + 3) return err('Out of range');
@@ -346,7 +350,7 @@ function finishCast() {
 export function interruptCast(reason) {
   const p = G.player;
   if (!p.cast) return;
-  p.cast = null; UI.castBar(null, reason || 'Interrupted'); stopCast();
+  p.cast = null; p.craftLeft = 0; UI.castBar(null, reason || 'Interrupted'); stopCast();
 }
 
 // ======================================================================
@@ -731,6 +735,7 @@ function rollLoot(m) {
     const pool = d.drops.filter(id => !ITEMS[id].cls || ITEMS[id].cls === cls);
     if (pool.length && Math.random() < 0.7) items.push({ id: pool[randi(0, pool.length - 1)], count: 1 });
   }
+  for (const [id, chance, a, b] of TRADE_DROPS[m.type] || []) if (Math.random() < chance) items.push({ id, count: randi(a, b) });
   if (!d.beast && !d.humanoid) money = 0;
   if (Math.random() < 0.08 && d.humanoid) items.push({ id: L >= 5 ? 'roast' : 'bread', count: 1 });
   return { money, items };
@@ -822,7 +827,13 @@ export function useBagItem(i) {
     if (it.minLevel && p.level < it.minLevel) return err(`Requires level ${it.minLevel}`);
     if (it.use.potion) {
       if (G.t < p.potionCd) return err('Item is not ready yet');
-      p.potionCd = G.t + 60; heal(p, it.use.heal); sfx('heal');
+      if (it.use.mana && p.cls !== 'mage') return err('You have no mana to restore');
+      p.potionCd = G.t + 60; sfx('heal');
+      if (it.use.heal) heal(p, it.use.heal);
+      if (it.use.mana) { p.res = Math.min(p.maxRes, p.res + it.use.mana); UI.floatText(p, '+' + it.use.mana, 'xp'); }
+    } else if (it.use.elixir) {
+      applyAura(p, { id: 'elixir_' + Object.keys(it.use.elixir)[0], name: it.name, icon: it.icon, buff: true, dur: it.use.dur, stats: it.use.elixir });
+      sfx('ward');
     } else {
       if (p.inCombat) return err("You can't do that while in combat");
       if (p.moving) return err("Can't do that while moving");
@@ -1084,9 +1095,11 @@ export function spawnObjects() {
   }
 }
 export function objectUsable(o) {
+  if (o.kind === 'node') return canGather(o).ok;
   return o.active && G.player.quests[o.def.quest] && !questComplete(o.def.quest);
 }
 export function startCollect(o) {
+  if (o.kind === 'node') return startGather(o);
   const p = G.player;
   if (!objectUsable(o)) return;
   if (dist2d(p.pos, o.pos) > 5) return err('You are too far away');
@@ -1119,7 +1132,7 @@ export function projectile(src, tgt, color, size, onHit) {
 /** Sparkles around a casting unit's hands. */
 const _hp = new THREE.Vector3();
 export function castFx(u) {
-  if (!u.cast || !u.model || !u.model.handR || u.cast.id === '_collect') return;
+  if (!u.cast || !u.model || !u.model.handR || u.cast.id === '_collect' || u.cast.id === '_gather' || u.cast.id === '_craft') return;
   if (dist2d(u.pos, G.player.pos) > 60) return;
   const id = u.cast.id || '', nm = (u.cast.name || '').toLowerCase();
   const color = /frost|shard|nova/.test(id + nm) ? 0x8fd8ff : /bolt|fire|pyro|flame/.test(id + nm) ? 0xff7a2a : 0xd9a0ff;
@@ -1312,7 +1325,7 @@ export function updatePlayer(dt, input) {
   p.mesh.rotation.y = p.yaw;
   const atk = G.t - p.attackStart < 0.45 ? (G.t - p.attackStart) / 0.45 : -1;
   animateModel(p.model, dt, {
-    speed: speed, attack: atk, cast: !!p.cast && p.cast.id !== '_collect', air: !p.onGround && !p.swimming, swim: p.swimming,
+    speed: speed, attack: atk, cast: !!p.cast && p.cast.id !== '_collect' && p.cast.id !== '_gather' && !(p.cast.id === '_craft' && p.cast.recipe[0] !== 'a'), air: !p.onGround && !p.swimming, swim: p.swimming,
     sit: p.auras.some(a => a.food || a.drink),
   }, G.t);
   if (p.swimming) p.model.body.position.y = 0;
@@ -1337,6 +1350,7 @@ export function updateGame(dt, input) {
   updatePlayer(dt, input);
   exploreTick -= dt; if (exploreTick <= 0) { exploreTick = 0.4; checkExplore(); }
   updateCity(dt);
+  updateNodes();
   for (const m of G.mobs) {
     // cull far idle mobs from heavy updates
     if (m.state === 'idle' && dist2d(m.pos, G.player.pos) > 120) { if (G.t >= (m.farTick || 0)) m.farTick = G.t + 1; else continue; }
@@ -1354,6 +1368,7 @@ export function spawnWorldUnits() {
   spawnNPCs();
   spawnObjects();
   spawnCity();
+  spawnNodes();
   spawnBots();
 }
 
@@ -1376,7 +1391,7 @@ export function saveGame() {
   const p = G.player; if (!p) return;
   const data = {
     name: p.name, cls: p.cls, level: p.level, xp: p.xp, money: p.money, hp: Math.max(1, Math.round(p.hp)), res: Math.round(p.res),
-    bag: p.bag, equip: p.equip, quests: p.quests, done: p.done, title: p.title || null,
+    bag: p.bag, equip: p.equip, quests: p.quests, done: p.done, title: p.title || null, prof: p.prof || {},
     pos: p.dead ? GRAVEYARD : [p.pos.x, p.pos.z], yaw: p.yaw,
   };
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch (e) { /* storage unavailable */ }

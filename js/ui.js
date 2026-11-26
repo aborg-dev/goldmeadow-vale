@@ -9,6 +9,8 @@ import { world } from './world.js';
 import { sfx } from './audio.js';
 import { svgIcon, shade } from './icons.js';
 import { timeLabel } from './sky.js';
+import { PROFESSIONS, RECIPES, TRAINERS, PROF_RANKS } from './data.js';
+import { knownRecipes, craftableCount, craftProblem, startCraft, difficulty, DIFF_COLOR, trainOptions, train, profOf, canGather } from './crafting.js';
 export function iconSpec(spec, fallbackColor = '#ddd') { const [g, c] = String(spec || 'question').split(':'); return svgIcon(g, c || fallbackColor); }
 
 const $ = (id) => document.getElementById(id);
@@ -83,6 +85,7 @@ export function itemTip(id, extra = '') {
   const p = G.player;
   let h = `<div class="tt-title" style="color:${QUALITY[it.q]}">${esc(it.name)}</div>`;
   if (it.questItem) h += `<div class="tt-gold">Quest Item</div>`;
+  if (it.trade) { const uses = Object.values(RECIPES).filter(r => r.mats[id]).map(r => PROFESSIONS[r.prof].name); if (uses.length) h += `<div style="color:#6ab8ff">Crafting Reagent · ${[...new Set(uses)].join(', ')}</div>`; }
   if (it.slot) h += `<div class="tt-row"><span>${SLOT_NAMES[it.slot]}</span><span>${it.slot === 'weapon' ? (it.cls === 'mage' ? 'Staff' : 'Weapon') : (it.cls === 'warrior' ? 'Mail' : it.cls === 'mage' ? 'Cloth' : '')}</span></div>`;
   if (it.wpn) {
     const [a, b, s] = it.wpn;
@@ -364,6 +367,15 @@ function updateMinimap() {
     ctx.fillStyle = '#5aa8ff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(x, y, 2.6, 0, 7); ctx.fill(); ctx.stroke();
   }
+  for (const n of G.nodes || []) {
+    if (!n.active || !profOf(n.def.prof)) continue;
+    const [x, y] = toMap(n.pos.x, n.pos.z);
+    if (x < 0 || y < 0 || x > S || y > S) continue;
+    const ok = canGather(n).ok;
+    ctx.fillStyle = n.def.prof === 'herbalism' ? (ok ? '#7cf06a' : '#5a7a50') : (ok ? '#ffb050' : '#8a6a50'); ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+    ctx.beginPath(); if (n.def.prof === 'herbalism') ctx.arc(x, y, 2.6, 0, 7); else { ctx.moveTo(x, y - 3.2); ctx.lineTo(x + 3, y); ctx.lineTo(x, y + 3.2); ctx.lineTo(x - 3, y); ctx.closePath(); }
+    ctx.fill(); ctx.stroke();
+  }
   for (const o of G.objects) {
     if (!o.spark.visible) continue;
     const [x, y] = toMap(o.pos.x, o.pos.z);
@@ -442,14 +454,14 @@ export function drawWorldMap() {
 }
 
 // ---------------- windows ----------------
-const WINDOWS = ['bagWin', 'charWin', 'questWin', 'npcWin', 'lootWin', 'mapWin', 'helpWin'];
+const WINDOWS = ['bagWin', 'charWin', 'questWin', 'npcWin', 'lootWin', 'mapWin', 'helpWin', 'profWin'];
 export function toggleWindow(id, force) {
   const el = $(id);
   const was = el.style.display === 'block';
   const show = force ?? !was;
   el.style.display = show ? 'block' : 'none';
   if (show !== was) sfx(show ? 'open' : 'close');
-  if (show) { if (id === 'bagWin') renderBags(); if (id === 'charWin') renderChar(); if (id === 'questWin') renderQuestLog(); if (id === 'mapWin') drawWorldMap(); }
+  if (show) { if (id === 'bagWin') renderBags(); if (id === 'charWin') renderChar(); if (id === 'questWin') renderQuestLog(); if (id === 'mapWin') drawWorldMap(); if (id === 'profWin') renderProfessions(); }
   if (!show && id === 'npcWin') G.npcOpen = null;
   hideTip();
 }
@@ -465,6 +477,7 @@ export function refreshAll() {
   if ($('charWin').style.display === 'block') renderChar();
   if ($('questWin').style.display === 'block') renderQuestLog();
   if ($('npcWin').style.display === 'block' && npcView === 'vendor') renderNpc();
+  if ($('profWin').style.display === 'block') renderProfessions();
   refreshTracker();
   $('moneyBar').innerHTML = moneyStr(G.player.money);
 }
@@ -592,7 +605,7 @@ export function openNpc(n) {
   G.npcOpen = n; npcView = 'main'; npcQuest = null;
   const list = npcQuests(n.npcId);
   // jump straight into the only relevant quest if there's exactly one and no vendor
-  if (list.length === 1 && !n.def.vendor && list[0].st !== 'active') { npcView = 'quest'; npcQuest = list[0].qid; rewardChoice = 0; }
+  if (list.length === 1 && !n.def.vendor && !TRAINERS[n.npcId] && list[0].st !== 'active') { npcView = 'quest'; npcQuest = list[0].qid; rewardChoice = 0; }
   toggleWindow('npcWin', true);
   renderNpc();
 }
@@ -612,6 +625,14 @@ function renderNpc() {
       }
     }
     if (n.def.vendor) h += `<div class="npcOpt" data-v="1"><span class="qi">${svgIcon('cart', '#ffd870', 16)}</span> Let me browse your goods.</div>`;
+    const tr = TRAINERS[n.npcId];
+    if (tr) {
+      const opts = trainOptions(tr);
+      if (opts.length) {
+        h += '<h4>Professions</h4>';
+        for (const o of opts) h += `<div class="npcOpt" data-train="${o.id}" data-rank="${o.rank}" style="${o.ok ? '' : 'opacity:.55'}"><span class="qi">${iconSpec(PROFESSIONS[o.id].icon)}</span> ${esc(o.label)} <span style="margin-left:auto">${moneyStr(o.cost)}</span></div>${o.ok ? '' : `<div class="tt-dim" style="padding-left:32px">(${esc(o.why)})</div>`}`;
+      } else h += `<div class="tt-dim" style="margin-top:8px">${tr.profs.map(id => PROFESSIONS[id].name).join(' & ')}: there's nothing more I can teach you${tr.rank === 0 ? ' here. The masters in Valcrest teach the Journeyman rank' : ''}.</div>`;
+    }
     if (n.def.guard) {
       h += '<h4>Directions</h4>';
       for (const id in LANDMARKS) h += `<div class="npcOpt" data-dir="${id}"><span class="qi">${svgIcon('map', '#e8d8b0', 16)}</span> Where is ${esc(LANDMARKS[id].name)}?</div>`;
@@ -624,7 +645,8 @@ function renderNpc() {
       bubble(n, `${L.name}? That way, ${L.desc}.`);
       sfx('questObj'); toggleWindow('npcWin', false);
     });
-    el.querySelectorAll('.npcOpt:not([data-dir])').forEach(o => o.onclick = () => {
+    el.querySelectorAll('[data-train]').forEach(o => o.onclick = () => { train(o.dataset.train, +o.dataset.rank); renderNpc(); });
+    el.querySelectorAll('.npcOpt:not([data-dir]):not([data-train])').forEach(o => o.onclick = () => {
       sfx('click');
       if (o.dataset.v) npcView = 'vendor'; else { npcView = 'quest'; npcQuest = o.dataset.q; rewardChoice = 0; }
       renderNpc();
@@ -668,6 +690,66 @@ function afterQuestAction() {
   const n = G.npcOpen;
   const list = npcQuests(n.npcId).filter(x => x.st !== 'active');
   if (list.length) { npcView = 'main'; renderNpc(); } else toggleWindow('npcWin', false);
+}
+
+// ---------------- professions ----------------
+let profSel = null, recipeSel = null;
+export function refreshProfessions() { if ($('profWin').style.display === 'block') renderProfessions(); }
+export function nodeTip(n) {
+  const c = canGather(n), pr = profOf(n.def.prof);
+  return `<div class="tt-title">${esc(n.name)}</div><div style="color:${pr && pr.skill >= n.def.skill ? DIFF_COLOR[difficulty(pr.skill, n.def.skill)] : '#ff3a3a'}">Requires ${PROFESSIONS[n.def.prof].name} (${n.def.skill})</div>${c.ok ? '<div class="tt-green">Right-click to gather</div>' : c.why ? `<div class="tt-dim">${esc(c.why)}</div>` : ''}`;
+}
+function renderProfessions() {
+  const p = G.player, list = $('profList'), det = $('profDetail');
+  const known = Object.keys(PROFESSIONS).filter(id => profOf(id));
+  if (!known.length) {
+    list.innerHTML = '<div class="profEmpty">You have not learned any professions yet.</div>';
+    det.innerHTML = `<div class="profEmpty">Professions are taught by trainers:<br>
+      • <b>Oda Fernwhistle</b> (Ashford tanner): Herbalism, Tailoring<br>
+      • <b>Harlan Steelbrow</b> (Ashford blacksmith): Mining, Blacksmithing<br>
+      • <b>Gerta Hollowell</b> (Ashford provisioner): Alchemy<br>
+      The masters in Valcrest teach the Journeyman rank once you reach skill 45.<br><br>
+      Gather herbs and ore out in the world, then craft potions, elixirs and gear from them.</div>`;
+    return;
+  }
+  if (!profSel || !known.includes(profSel)) { profSel = known.find(id => PROFESSIONS[id].kind === 'craft') || known[0]; recipeSel = null; }
+  let h = '';
+  for (const id of known) {
+    const P = PROFESSIONS[id], pr = profOf(id);
+    h += `<div class="profHead ${id === profSel ? 'sel' : ''}" data-prof="${id}">${iconSpec(P.icon)} ${P.name}</div><div class="skillbar"><div class="fill" style="width:${pr.skill / pr.max * 100}%"></div><span>${pr.skill} / ${pr.max}</span></div>`;
+    if (id === profSel && P.kind === 'craft') {
+      for (const rid of knownRecipes(id)) {
+        const r = RECIPES[rid], d = difficulty(pr.skill, r.req), n = craftableCount(rid);
+        h += `<div class="recipe ${rid === recipeSel ? 'sel' : ''}" data-recipe="${rid}"><span style="color:${DIFF_COLOR[d]}">${esc(r.name)}</span><span class="cnt">${n ? '[' + n + ']' : ''}</span></div>`;
+      }
+    }
+  }
+  list.innerHTML = h;
+  list.querySelectorAll('.profHead').forEach(el => el.onclick = () => { profSel = el.dataset.prof; recipeSel = null; sfx('click'); renderProfessions(); });
+  list.querySelectorAll('.recipe').forEach(el => el.onclick = () => { recipeSel = el.dataset.recipe; sfx('click'); renderProfessions(); });
+  const P = PROFESSIONS[profSel], pr = profOf(profSel);
+  if (P.kind === 'gather') {
+    const nodes = Object.values(NODES_DEFS()).filter(n => n.prof === profSel).sort((a, b) => a.skill - b.skill);
+    det.innerHTML = `<h3>${P.name}</h3><div class="qtext">${esc(P.desc)} Nodes you can gather show on your minimap; right-click them in the world (or press X on a controller).</div>
+      <h4>What you can find</h4>${nodes.map(n => `<div style="color:${pr.skill >= n.skill ? DIFF_COLOR[difficulty(pr.skill, n.skill)] : '#ff3a3a'}">• ${esc(n.name)} (skill ${n.skill})</div>`).join('')}
+      ${pr.max < 100 ? `<div class="tt-dim" style="margin-top:10px">${PROF_RANKS[0].name} cap is ${pr.max}. A trainer in Valcrest teaches ${PROF_RANKS[1].name} rank (needs skill ${PROF_RANKS[1].minSkill}).</div>` : ''}`;
+    return;
+  }
+  if (!recipeSel) recipeSel = knownRecipes(profSel).find(r => craftableCount(r) > 0 && pr.skill >= RECIPES[r].req) || knownRecipes(profSel)[0];
+  const r = RECIPES[recipeSel], why = craftProblem(recipeSel), n = craftableCount(recipeSel);
+  let d = `<h3 style="color:${DIFF_COLOR[difficulty(pr.skill, r.req)]}">${esc(r.name)}</h3>`;
+  d += `<div class="lootItem" data-item="${r.out}" style="cursor:default"><div class="slot">${slotHtml(r.out, r.n)}</div><span style="color:${QUALITY[ITEMS[r.out].q]}">${esc(ITEMS[r.out].name)}</span></div>`;
+  d += `<div class="tt-dim">Requires ${P.name} (${r.req})${r.station === 'forge' ? ' · near a forge and anvil' : ''} · ${r.time}s</div>`;
+  d += '<h4>Reagents</h4><div class="mats">';
+  for (const id in r.mats) { const have = bagCount(id), need = r.mats[id]; d += `<div class="mat" data-item="${id}"><div class="slot">${slotHtml(id, 1)}</div><div><div style="color:${QUALITY[ITEMS[id].q]}">${esc(ITEMS[id].name)}</div><span class="have ${have < need ? 'short' : ''}">${have}</span> / ${need}</div></div>`; }
+  d += '</div>';
+  d += `<div class="craftRow"><button class="btn" id="craftOne" ${why ? 'style="filter:grayscale(1) brightness(.7)"' : ''}>Create</button><input id="craftN" type="number" min="1" value="${Math.max(1, n)}"><button class="btn" id="craftAll" ${why ? 'style="filter:grayscale(1) brightness(.7)"' : ''}>Create All</button></div>`;
+  if (why) d += `<div style="color:#ff6a5a;margin-top:8px">${esc(why)}</div>`;
+  det.innerHTML = d;
+  det.querySelectorAll('[data-item]').forEach(el => bindTip(el, () => itemTip(el.dataset.item)));
+  $('craftOne').onclick = () => startCraft(recipeSel, 1);
+  $('craftAll').onclick = () => startCraft(recipeSel, Math.max(1, parseInt($('craftN').value, 10) || 1));
+  $('craftN').onkeydown = (e) => e.stopPropagation();
 }
 
 // ---------------- loot ----------------
@@ -715,3 +797,5 @@ export function initUI() {
 
 export function xpForMob(m) { return mobXP(m); }
 export { bagCount };
+import { NODES as _NODES } from './data.js';
+const NODES_DEFS = () => _NODES;

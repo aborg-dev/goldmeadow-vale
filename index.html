@@ -68,6 +68,7 @@
     <div data-toggle="charWin" title="Character (C)" data-icon="person"></div>
     <div data-toggle="bagWin" title="Bags (B)" data-icon="bag"></div>
     <div data-toggle="questWin" title="Quest Log (L)" data-icon="scroll"></div>
+    <div data-toggle="profWin" title="Professions (K)" data-icon="anvil"></div>
     <div data-toggle="mapWin" title="Map (M)" data-icon="map"></div>
     <div data-toggle="helpWin" title="Help (H)" data-icon="question"></div>
     <div id="btnSound" title="Toggle sound" data-icon="speaker"></div>
@@ -83,6 +84,7 @@
   <div id="questWin" class="win ia"><span class="close" data-close="questWin">×</span><h2>Quest Log</h2><div class="cols"><div id="qlList"></div><div id="qlDetail"></div></div></div>
   <div id="npcWin" class="win ia"><span class="close" data-close="npcWin">×</span><h2 id="npcTitle">NPC</h2><div id="npcBody"></div></div>
   <div id="lootWin" class="win ia"><span class="close" data-close="lootWin">×</span><h2 id="lootTitle">Loot</h2><div id="lootList"></div><div class="btns"><button class="btn" id="lootAll">Take All</button></div></div>
+  <div id="profWin" class="win ia"><span class="close" data-close="profWin">×</span><h2>Professions</h2><div class="cols"><div id="profList"></div><div id="profDetail"></div></div></div>
   <div id="mapWin" class="win ia"><span class="close" data-close="mapWin">×</span><h2>Map of Goldmeadow Vale</h2><canvas id="worldMap" width="640" height="640"></canvas></div>
   <div id="helpWin" class="win ia"><span class="close" data-close="helpWin">×</span><h2>How to Play</h2>
     <table class="padhelp">
@@ -93,7 +95,7 @@
       <tr><td>X</td><td>Interact: talk, loot, collect (or attack your target)</td></tr>
       <tr><td>Y</td><td>Target next enemy</td></tr>
       <tr><td>RT, LT, D-pad, RB</td><td>Abilities 1 – 7 (D-pad navigates when a window is open)</td></tr>
-      <tr><td>LB + D-pad</td><td>↑ Character · → Bags · ↓ Map · ← Quest log</td></tr>
+      <tr><td>LB + D-pad</td><td>↑ Character · → Bags · ↓ Map · ← Quest log · LB + Y Professions</td></tr>
       <tr><td>Start / Back</td><td>Bags / Quest log · Back switches between open windows</td></tr>
     </table>
     <table class="kbhelp">
@@ -109,7 +111,7 @@
       <tr><td>Tab</td><td>Target nearest enemy &nbsp;·&nbsp; <b>F</b> start auto-attack</td></tr>
       <tr><td>1 – 7</td><td>Use abilities (more unlock as you level)</td></tr>
       <tr><td>Enter</td><td>Chat with players nearby (/g General, /wave, /dance, /cheer)</td></tr>
-      <tr><td>B / C / L / M</td><td>Bags / Character / Quest log / Map</td></tr>
+      <tr><td>B / C / L / M / K</td><td>Bags / Character / Quest log / Map / Professions</td></tr>
       <tr><td>Esc</td><td>Close windows · cancel cast · clear target</td></tr>
       <tr><td>G</td><td>Toggle graphics quality (bloom, grass, shadow detail)</td></tr>
       <tr><td>F3</td><td>Show FPS, frame time, draw calls and triangles</td></tr>
