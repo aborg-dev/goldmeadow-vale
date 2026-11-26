@@ -1,6 +1,6 @@
 // Bootstrap: renderer, scene, camera, input, main loop, character creation.
 import * as THREE from 'three';
-import { buildWorld, animateWorld, heightAt, setGrassEnabled, world, LAKE, regionAt } from './world.js';
+import { buildWorld, animateWorld, heightAt, setGrassEnabled, world, LAKE, regionAt, cameraBlock } from './world.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -237,7 +237,7 @@ $('chatInput').addEventListener('keydown', (e) => {
 });
 
 // ---------------- camera ----------------
-const camTarget = new THREE.Vector3();
+const camTarget = new THREE.Vector3(), _camWant = new THREE.Vector3();
 function updateCamera(dt, playerTurning, moving, freeLook) {
   const p = G.player;
   if (!mouse.left && (moving || playerTurning) && !mouse.right && !freeLook) {
@@ -247,9 +247,15 @@ function updateCamera(dt, playerTurning, moving, freeLook) {
   cam.dist += (cam.targetDist - cam.dist) * Math.min(1, dt * 10);
   camTarget.set(p.pos.x, p.pos.y + 1.9, p.pos.z);
   const cp = Math.cos(cam.pitch);
-  let x = camTarget.x - Math.sin(cam.yaw) * cp * cam.dist;
-  let z = camTarget.z - Math.cos(cam.yaw) * cp * cam.dist;
-  let y = camTarget.y + Math.sin(cam.pitch) * cam.dist;
+  const dirX = -Math.sin(cam.yaw) * cp, dirZ = -Math.cos(cam.yaw) * cp, dirY = Math.sin(cam.pitch);
+  // pull the camera in front of walls and hills between it and the player (snap in, ease back out)
+  _camWant.set(camTarget.x + dirX * cam.dist, camTarget.y + dirY * cam.dist, camTarget.z + dirZ * cam.dist);
+  const free = Math.max(1.2, cameraBlock(camTarget, _camWant) * cam.dist - 0.35);
+  cam.clip = free < (cam.clip ?? cam.dist) ? free : (cam.clip ?? cam.dist) + (free - (cam.clip ?? cam.dist)) * Math.min(1, dt * 4);
+  const dist = Math.min(cam.dist, cam.clip);
+  let x = camTarget.x + dirX * dist;
+  let z = camTarget.z + dirZ * dist;
+  let y = camTarget.y + dirY * dist;
   const gh = heightAt(x, z) + 0.6;
   if (y < gh) y = gh;
   camera.position.set(x, y, z);

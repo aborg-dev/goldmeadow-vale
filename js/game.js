@@ -6,7 +6,7 @@ import {
 } from './data.js';
 import { spawnNodes, updateNodes, startGather, finishGather, canGather, finishCraft } from './crafting.js';
 import { spawnCity, updateCity, celebrate } from './city.js';
-import { heightAt, collide, isWater, WATER_Y, LAKE, roadDist } from './world.js';
+import { heightAt, collide, isWater, WATER_Y, LAKE, roadDist, groundRing } from './world.js';
 import { makeHumanoid, makeModelFor, animateModel, flinch } from './models.js';
 import * as FX from './fx.js';
 import * as UI from './ui.js';
@@ -1179,10 +1179,10 @@ export function castFx(u) {
   for (const h of [u.model.handL, u.model.handR]) { h.getWorldPosition(_hp); FX.channel(_hp, color, 1); }
 }
 function ringEffect(pos, color, radius, dur) {
-  const m = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 40), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
-  m.rotation.x = -Math.PI / 2; m.position.copy(pos); m.position.y += 0.3;
+  const m = groundRing(0.85, 1, color, 0.8), cx = pos.x, cz = pos.z;
+  m.userData.update(cx, cz, 0.5, 0.15);
   G.scene.add(m);
-  G.effects.push({ mesh: m, t0: G.t, dur, update: (k) => { m.scale.setScalar(0.5 + k * radius); m.material.opacity = 0.8 * (1 - k); } });
+  G.effects.push({ mesh: m, t0: G.t, dur, update: (k) => { m.userData.update(cx, cz, 0.5 + k * radius, 0.15); m.material.opacity = 0.8 * (1 - k); } });
   if (radius >= 5) FX.ring(pos, color, radius); else FX.spiral(pos, color, 30, 3);
 }
 function burstEffect(pos, color) {
@@ -1231,14 +1231,14 @@ function updateEffects(dt) {
   if (ward) { wardMesh.position.copy(p.pos); wardMesh.position.y += 1.1; wardMesh.rotation.y += dt; }
   // target ring
   if (!targetRing) {
-    targetRing = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.05, 32), new THREE.MeshBasicMaterial({ color: 0xff3333, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
-    targetRing.rotation.x = -Math.PI / 2; G.scene.add(targetRing);
+    targetRing = groundRing(0.9, 1.05, 0xff3333, 0.85); G.scene.add(targetRing);
   }
   const t = G.target;
   targetRing.visible = !!t && t.mesh && t.mesh.visible;
   if (targetRing.visible) {
-    targetRing.position.set(t.pos.x, t.pos.y + 0.12, t.pos.z);
-    const r = (t.radius || 0.6) + 0.5; targetRing.scale.setScalar(r);
+    const r = (t.radius || 0.6) + 0.5;
+    if (t.pos.y < heightAt(t.pos.x, t.pos.z) - 1) { targetRing.position.set(t.pos.x, t.pos.y + 0.12, t.pos.z); } // swimming: stay at the unit
+    else targetRing.userData.update(t.pos.x, t.pos.z, r);
     targetRing.material.color.setHex(t.kind === 'mob' ? (t.dead ? 0x888888 : 0xff3333) : 0x33ff55);
   }
   // loot sparkles

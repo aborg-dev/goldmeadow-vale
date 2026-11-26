@@ -335,7 +335,8 @@ function lampPost(x, z) {
 }
 
 function crate(x, z, s = 1, color = 0x8a6a40, ry = 0, stackY = 0) {
-  const y = heightAt(x, z);
+  // sit on the lowest corner so the crate never floats on a slope (the uphill side sinks in a little)
+  const h = s / 2, y = Math.min(heightAt(x - h, z - h), heightAt(x + h, z - h), heightAt(x - h, z + h), heightAt(x + h, z + h));
   box(x, y + s / 2 + stackY, z, s, s, s, color, ry);
 }
 
@@ -966,6 +967,67 @@ function texturizeScene() {
   });
 }
 
+// ---------- camera occlusion ----------
+// Big solid boxes (walls, houses, towers' blocks) as world-space AABBs in a coarse grid, so the
+// camera can be pulled in front of anything that would come between it and the player.
+const OCC_CELL = 16, occGrid = new Map();
+function buildOccluders() {
+  for (const b of BOXLIST) {
+    const [x, y, z, sx, sy, sz, , ry] = b;
+    if (sy < 1.6 || Math.min(sx, sz) < 0.5 || Math.max(sx, sz) < 1.2) continue; // posts, rails, crates: let the camera pass
+    const c = Math.abs(Math.cos(ry)), s = Math.abs(Math.sin(ry));
+    const hx = (sx * c + sz * s) / 2, hz = (sx * s + sz * c) / 2;
+    // rotated boxes get a slimmer AABB so long diagonal walls don't block a huge square
+    const shrink = (c > 0.2 && s > 0.2) ? 0.7 : 1;
+    const a = { x0: x - hx * shrink, x1: x + hx * shrink, y0: y - sy / 2, y1: y + sy / 2, z0: z - hz * shrink, z1: z + hz * shrink };
+    for (let i = Math.floor(a.x0 / OCC_CELL); i <= Math.floor(a.x1 / OCC_CELL); i++) for (let j = Math.floor(a.z0 / OCC_CELL); j <= Math.floor(a.z1 / OCC_CELL); j++) {
+      const k = i + ',' + j; if (!occGrid.has(k)) occGrid.set(k, []); occGrid.get(k).push(a);
+    }
+  }
+}
+/** Fraction (0..1) along the segment from -> to where it first hits terrain or a large solid box. */
+export function cameraBlock(from, to) {
+  let best = 1;
+  const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+  const seen = new Set();
+  const i0 = Math.floor(Math.min(from.x, to.x) / OCC_CELL), i1 = Math.floor(Math.max(from.x, to.x) / OCC_CELL);
+  const j0 = Math.floor(Math.min(from.z, to.z) / OCC_CELL), j1 = Math.floor(Math.max(from.z, to.z) / OCC_CELL);
+  for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+    for (const a of occGrid.get(i + ',' + j) || []) {
+      if (seen.has(a)) continue; seen.add(a);
+      // slab test
+      let t0 = 0, t1 = best;
+      for (const [o, d, lo, hi] of [[from.x, dx, a.x0, a.x1], [from.y, dy, a.y0, a.y1], [from.z, dz, a.z0, a.z1]]) {
+        if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) { t0 = 2; break; } continue; }
+        let ta = (lo - o) / d, tb = (hi - o) / d; if (ta > tb) [ta, tb] = [tb, ta];
+        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb); if (t0 > t1) break;
+      }
+      if (t0 <= t1 && t0 < best && t0 > 0.02) best = t0;
+    }
+  }
+  // terrain: march the segment
+  for (let k = 1; k <= 12; k++) {
+    const t = k / 12 * best;
+    if (from.y + dy * t < heightAt(from.x + dx * t, from.z + dz * t) + 0.3) { best = Math.max(0, t - 1 / 12); break; }
+  }
+  return best;
+}
+
+/** A flat ring that hugs the ground (target circle, spell rings). Call update(x, z, radius) to move it. */
+export function groundRing(inner, outer, color, opacity = 0.8) {
+  const geo = new THREE.RingGeometry(inner, outer, 48, 1); geo.rotateX(-Math.PI / 2);
+  const base = Float32Array.from(geo.attributes.position.array);
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }));
+  m.renderOrder = 3;
+  m.userData.update = (x, z, r, lift = 0.06) => {
+    const a = geo.attributes.position.array;
+    m.position.set(x, 0, z); m.scale.set(r, 1, r);
+    for (let i = 0; i < a.length; i += 3) a[i + 1] = heightAt(x + base[i] * r, z + base[i + 2] * r) + lift;
+    geo.attributes.position.needsUpdate = true; geo.computeBoundingSphere();
+  };
+  return m;
+}
+
 // ---------- main build ----------
 export const world = { flames: [], mapCanvas: null, water: null, SIZE, HALF, smokeSources, lightSpots, emissive: null };
 
@@ -1021,6 +1083,7 @@ export function buildWorld(sc) {
     _m.compose(_p, _q, _s); em.setMatrixAt(i, _m); em.setColorAt(i, col.setHex(b[6]));
   });
   scene.add(em); world.emissive = em.material;
+  buildOccluders();
   texturizeScene();
 
   world.flames = flames;

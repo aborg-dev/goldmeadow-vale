@@ -110,6 +110,14 @@ vec3 triSample(sampler2D t, vec3 p, vec3 n, float sc) {
   return a * w.x + b * w.y + c * w.z;
 }`;
 
+const DITHER = `
+float bayer4(vec2 p) {
+  ivec2 q = ivec2(mod(p, 4.0));
+  int i = q.x + q.y * 4;
+  float m[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+  return (m[i] + 0.5) / 16.0;
+}`;
+
 /**
  * Give a Lambert material a pixel texture. kind: one of KIND. space: 'world' (static scenery; terrain and
  * props) or 'local' (moving / instanced boxes: the texture sticks to the object and follows its scale).
@@ -124,8 +132,13 @@ export function texturize(mat, kind, space = 'world') {
     sh.uniforms.tPix = { value: kind === 'atlas' ? T.planks : T[kind] };
     if (kind === 'ground') sh.uniforms.tPixB = { value: T.rock };
     if (kind === 'atlas') { sh.uniforms.tPixB = { value: T.bricks }; sh.uniforms.tPixC = { value: T.plaster }; sh.uniforms.tPixD = { value: T.fabric }; }
-    sh.vertexShader = 'varying vec3 vPixP; varying vec3 vPixN;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    sh.vertexShader = 'varying vec3 vPixP; varying vec3 vPixN; varying vec3 vPixW;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       {
+        vec4 pw = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          pw = instanceMatrix * pw;
+        #endif
+        vPixW = (modelMatrix * pw).xyz;
         ${space === 'local' ? `
         mat4 pm = modelMatrix;
         #ifdef USE_INSTANCING
@@ -159,7 +172,7 @@ export function texturize(mat, kind, space = 'world') {
       else px = triSample(tPixD, vPixP, vPixN, 1.2);
     ` : `vec3 px = triSample(tPix, vPixP, vPixN, ${SCALE[kind].toFixed(3)});`;
     sh.fragmentShader = 'uniform sampler2D tPix;' + (kind === 'atlas' ? 'uniform sampler2D tPixB; uniform sampler2D tPixC; uniform sampler2D tPixD;' : kind === 'ground' ? 'uniform sampler2D tPixB;' : '') +
-      '\nvarying vec3 vPixP; varying vec3 vPixN;\n' + GLSL_TRI + '\n' +
+      '\nvarying vec3 vPixP; varying vec3 vPixN; varying vec3 vPixW;\n' + GLSL_TRI + DITHER + '\n' +
       sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
       {
         ${atlasPick}
@@ -168,6 +181,9 @@ export function texturize(mat, kind, space = 'world') {
         float steep = smoothstep(0.55, 0.8, 1.0 - abs(vPixN.y));
         px = mix(px, triSample(tPixB, vPixP, vPixN, 0.3) * vec3(0.92), steep);` : ''}
         diffuseColor.rgb *= max(mix(vec3(1.0), px * 2.0, ${STRENGTH[kind].toFixed(2)}), vec3(0.25));
+        // fade out (dithered) whatever is right in front of the camera, so it never fills the screen
+        ${kind === 'ground' ? '' : `float camFade = smoothstep(${kind === 'leaves' ? '2.2, 5.0' : '0.5, 1.3'}, distance(vPixW, cameraPosition));
+        if (camFade < 0.999 && camFade < bayer4(gl_FragCoord.xy)) discard;`}
       }`);
   };
   mat.customProgramCacheKey = () => prevKey() + '|pix_' + kind + '_' + space;
