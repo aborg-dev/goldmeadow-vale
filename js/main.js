@@ -292,6 +292,13 @@ $('btnCreate').onclick = () => {
 };
 $('btnContinue').onclick = () => { const s = loadSave(); if (s) startGame(s, false); };
 setupCreate();
+// dev live reload (npm run dev): after an automatic reload, drop straight back into the game
+try {
+  if (sessionStorage.getItem('goldmeadow_dev_resume')) {
+    sessionStorage.removeItem('goldmeadow_dev_resume');
+    const s = loadSave(); if (s) setTimeout(() => startGame(s, false), 0);
+  }
+} catch (e) { /* storage blocked */ }
 
 function startGame(save, fresh) {
   $('createScreen').style.display = 'none';

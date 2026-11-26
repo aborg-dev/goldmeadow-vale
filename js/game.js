@@ -28,6 +28,45 @@ const HITMAT = new THREE.MeshBasicMaterial({ visible: false });
 
 export function err(msg) { UI.errorText(msg); sfx('error'); }
 
+// ---------------- melee sound: what's swung, at what ----------------
+const WEAPON_SOUND = { sword: 'blade', dagger: 'dagger', axe: 'axe', club: 'blunt', hammer: 'blunt', pick: 'blunt', staff: 'staff' };
+/** The kind of weapon a unit strikes with, for picking its swing and impact sounds. */
+export function weaponOf(u) {
+  if (!u) return 'fist';
+  if (u.kind === 'player') {
+    const it = ITEMS[u.equip.weapon];
+    return it ? (WEAPON_SOUND[it.icon.split(':')[0]] || 'blade') : 'fist';
+  }
+  if (u.kind === 'bot') return u.cls === 'mage' ? 'staff' : WEAPON_SOUND[u.weapon] || 'blade';
+  const d = u.def || {};
+  if (d.model === 'wolf' || d.model === 'rat') return 'bite';
+  if (d.model === 'boar') return 'gore';
+  if (d.model === 'crab') return 'pincer';
+  return WEAPON_SOUND[d.weapon] || 'fist';
+}
+const HEAVY_ARMOR = ['vanguard_plate', 'iron_cuirass'];
+/** What a unit's body sounds like when struck. */
+export function materialOf(u) {
+  if (!u) return 'flesh';
+  if (u.kind === 'player') return u.cls === 'mage' ? 'cloth' : HEAVY_ARMOR.includes(u.equip.chest) ? 'plate' : 'mail';
+  if (u.kind === 'bot') return u.cls === 'mage' ? 'cloth' : u.level >= 7 ? 'plate' : 'mail';
+  const d = u.def || {};
+  if (d.dummy) return 'straw';
+  if (d.model === 'crab') return 'shell';
+  if (d.beast) return 'flesh';
+  if (u.type === 'enforcer' || u.type === 'grizzik') return 'mail';
+  return 'leather';
+}
+/**
+ * Play a melee strike between two units. outcome: hit | crit | miss | parry; style: normal | heavy |
+ * rend | execute | charge. Sounds near the player are positional; the player's own fights are not.
+ */
+export function strikeSound(src, tgt, outcome = 'hit', style = 'normal') {
+  const p = G.player, mine = src === p || tgt === p;
+  if (!mine && (!tgt || dist2d(tgt.pos, p.pos) > 45)) return;
+  sfx('strike', { weapon: weaponOf(src), target: materialOf(tgt), outcome, style, pos: mine ? null : tgt.pos, vol: mine ? 1 : 0.7, contact: src && src.kind === 'mob' ? 0.2 : 0.15 });
+}
+
 // ======================================================================
 // Units
 // ======================================================================
@@ -260,7 +299,7 @@ function performAbility(id, t) {
     case 'rend': {
       engage(t, p);
       applyAura(t, { id: 'rend', name: 'Rend', icon: 'blood:#d22', debuff: true, dur: 12, tick: 3, dmg: (30 + L * 6) / 4, src: p, school: 'physical' });
-      p.attackStart = G.t; sfx('hit'); startAutoAttack();
+      p.attackStart = G.t; strikeSound(p, t, 'hit', 'rend'); startAutoAttack();
       break;
     }
     case 'charge': {
@@ -329,10 +368,11 @@ function performAbility(id, t) {
 function meleeAbility(p, t, dmg, name) {
   p.attackStart = G.t;
   startAutoAttack();
-  if (Math.random() < 0.05) { UI.floatText(t, 'Miss', 'miss'); engage(t, p); return; }
+  const style = name === 'Execute' ? 'execute' : 'heavy';
+  if (Math.random() < 0.05) { UI.floatText(t, 'Miss', 'miss'); engage(t, p); strikeSound(p, t, 'miss', style); return; }
   const c = Math.random() < p.stats.crit;
   dealDamage(p, t, dmg * (c ? 2 : 1), { school: 'physical', crit: c, ability: name });
-  sfx(c ? 'crit' : 'hit');
+  strikeSound(p, t, c ? 'crit' : 'hit', style);
 }
 
 function finishCast() {
@@ -387,7 +427,6 @@ export function dealDamage(src, tgt, amount, o = {}) {
   const p = G.player;
   if (amt > 0 && tgt.model && !o.dot) {
     flinch(tgt.model, o.crit ? 1 : 0.6);
-    if (src && src.kind === 'bot' && (o.school || 'physical') === 'physical') sfx('hit', { pos: tgt.pos, vol: 0.6 });
     if ((o.school || 'physical') === 'physical' && dist2d(tgt.pos, p.pos) < 60)
       FX.burst(tgt.pos, o.crit ? 0xffd070 : 0xfff0d0, o.crit ? 14 : 7, { y: tgt.model.height * 0.6, size: 0.16, speed: 4, life: 0.35, flash: false, gravity: 9 });
   }
@@ -665,9 +704,9 @@ function updateMob(m, dt) {
         if (inMelee && G.t >= m.nextSwing) {
           m.nextSwing = G.t + m.atkSpeed;
           m.attackStart = G.t;
-          if (Math.random() < 0.06) { if (isPlayer) UI.floatText(p, 'Miss', 'miss'); }
-          else if (p.cls === 'warrior' && Math.random() < 0.05) { if (isPlayer) UI.floatText(p, 'Parry', 'miss'); }
-          else { dealDamage(m, p, rand(m.dmg[0], m.dmg[1]), { school: 'physical' }); if (isPlayer) sfx(m.def.beast ? 'bite' : 'hurt'); else sfx(m.def.beast ? 'bite' : 'hit', { pos: m.pos, vol: 0.6 }); }
+          if (Math.random() < 0.06) { if (isPlayer) UI.floatText(p, 'Miss', 'miss'); strikeSound(m, p, 'miss'); }
+          else if (p.cls === 'warrior' && Math.random() < 0.05) { if (isPlayer) UI.floatText(p, 'Parry', 'miss'); strikeSound(m, p, m.def.beast ? 'hit' : 'parry'); }
+          else { const big = m.def.elite && Math.random() < 0.25; dealDamage(m, p, rand(m.dmg[0], m.dmg[1]), { school: 'physical' }); strikeSound(m, p, big ? 'crit' : 'hit'); }
         }
       }
       // special abilities
@@ -1278,6 +1317,7 @@ export function updatePlayer(dt, input) {
     if (t.dead || G.t > p.charging.until || d <= 1.2 + t.radius + p.radius) {
       if (!t.dead && d <= 3 + t.radius) {
         applyAura(t, { id: 'charge_stun', name: 'Charge Stun', icon: 'stun:#ff4', debuff: true, dur: 1.5, stun: true, src: p });
+        strikeSound(p, t, 'hit', 'charge');
         engage(t, p);
       }
       p.charging = null;
@@ -1340,12 +1380,12 @@ export function updatePlayer(dt, input) {
         else {
           p.nextSwing = G.t + p.stats.wpn[2];
           p.attackStart = G.t;
-          if (Math.random() < 0.06) { UI.floatText(t, 'Miss', 'miss'); engage(t, p); }
+          if (Math.random() < 0.06) { UI.floatText(t, 'Miss', 'miss'); engage(t, p); strikeSound(p, t, 'miss'); }
           else {
             const c = Math.random() < p.stats.crit;
             dealDamage(p, t, weaponDamage(p) * (c ? 2 : 1), { school: 'physical', crit: c });
             if (p.cls === 'warrior') p.res = Math.min(100, p.res + (9 + p.level * 0.6) * (c ? 2 : 1));
-            sfx(c ? 'crit' : 'swing');
+            strikeSound(p, t, c ? 'crit' : 'hit');
           }
         }
       }

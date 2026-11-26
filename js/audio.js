@@ -51,7 +51,7 @@ function ac() {
       for (let i = 0; i < n; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; e[i] = last * 3.5; }
     } catch (e) { ctx = null; return null; }
   }
-  if (ctx.state === 'suspended') ctx.resume();
+  if (ctx.state === 'suspended' && !(window.OfflineAudioContext && ctx instanceof OfflineAudioContext)) ctx.resume();
   return ctx;
 }
 
@@ -116,6 +116,122 @@ function harp(dst, t, f, dur, vol) {
 }
 function thump(dst, t, f0, f1, dur, vol) { osc(dst, t, { f: f0, f1, dur, vol, a: 0.002 }); }
 
+/**
+ * Dev/test helper: render one sound effect offline (silently, sample-exact) and return its samples.
+ * Used to check levels and timing of new sounds without playing anything.
+ */
+export async function renderSfx(name, opts = {}, secs = 1.2) {
+  ac();
+  const saved = { ctx, sfxBus, noiseBuf, brownBuf, muted };
+  const off = new OfflineAudioContext(1, Math.ceil(48000 * secs), 48000);
+  const bus = off.createGain(); bus.connect(off.destination);
+  const copy = (b) => { const c = off.createBuffer(1, b.length, b.sampleRate); c.copyToChannel(b.getChannelData(0), 0); return c; };
+  ctx = off; sfxBus = bus; noiseBuf = copy(saved.noiseBuf); brownBuf = copy(saved.brownBuf); muted = false;
+  try { sfx(name, opts); } finally { ({ ctx, sfxBus, noiseBuf, brownBuf, muted } = saved); }
+  return (await off.startRendering()).getChannelData(0);
+}
+
+// ---------- melee combat ----------
+// A strike is built from layers: the weapon's whoosh, then (on contact) an impact that depends on
+// what kind of weapon hit what kind of surface, plus extras for criticals and special moves.
+//   weapon: blade | axe | dagger | blunt | staff | fist | bite | claw | gore | pincer
+//   target: flesh | leather | cloth | mail | plate | shell | straw
+//   outcome: hit | crit | miss | parry      style: normal | heavy | rend | execute | charge
+const EDGE = { blade: 1, axe: 1, dagger: 1 }, BEAST = { bite: 1, claw: 1, gore: 1, pincer: 1 };
+function whoosh(o, t, weapon, p, k = 1) {
+  const W = {
+    blade: [3600, 900, 0.17, 0.28, 1.6], dagger: [4800, 1600, 0.09, 0.2, 1.8], axe: [1900, 380, 0.26, 0.36, 1.2],
+    blunt: [1500, 320, 0.26, 0.36, 1.1], staff: [1300, 420, 0.22, 0.3, 1.2], fist: [1100, 500, 0.1, 0.14, 1],
+  }[weapon];
+  if (!W) { // beasts: a sharp intake / snarl instead of a weapon whoosh
+    noise(o, t, { dur: 0.13, a: 0.03, vol: 0.12 * k, f: 700 * p, f1: 1300, q: 1.5 });
+    return;
+  }
+  noise(o, t, { dur: W[2], a: W[2] * 0.35, vol: W[3] * k, f: W[0] * p, f1: W[1], q: W[4] });
+  if (weapon === 'axe' || weapon === 'blunt') noise(o, t, { dur: W[2] * 1.1, a: W[2] * 0.4, vol: 0.12 * k, type: 'lowpass', f: 300, brown: true });
+}
+function body(o, t, target, heavy, p, thud = 1) {
+  // what the hit sounds like on the surface itself
+  if (target === 'mail') { // rings of chain jingle
+    for (let i = 0; i < 7; i++) osc(o, t + i * 0.008 + Math.random() * 0.01, { f: rnd(3000, 6500), dur: 0.05 + Math.random() * 0.05, vol: 0.035, a: 0.001 });
+    noise(o, t, { dur: 0.06, vol: 0.25, f: 4500, q: 1.5 });
+  } else if (target === 'plate') {
+    metal(o, t, 640 * p, 0.55, 0.11, [1, 1.52, 2.37, 3.11, 4.2]);
+    noise(o, t, { dur: 0.04, vol: 0.3, f: 3500, q: 1 });
+  } else if (target === 'shell') { // chitin: a sharp crack over a hollow body
+    noise(o, t, { dur: 0.025, vol: 0.55, type: 'highpass', f: 2800 });
+    noise(o, t, { dur: 0.16, vol: 0.3, f: 850 * p, q: 8 });
+  } else if (target === 'straw') { // training dummy: a soft thwack and rustling straw
+    noise(o, t, { dur: 0.09, vol: 0.4, type: 'lowpass', f: 900 });
+    noise(o, t + 0.01, { dur: 0.3, a: 0.02, vol: 0.12, type: 'highpass', f: 3200 });
+  } else { // flesh / leather / cloth: a slap whose brightness depends on what's on top
+    const f = target === 'leather' ? 1300 : target === 'cloth' ? 900 : 1100;
+    noise(o, t, { dur: 0.09, vol: 0.34, type: 'lowpass', f: f * p, q: 0.8 });
+  }
+  osc(o, t, { f: (heavy ? 95 : 125) * p, f1: heavy ? 35 : 50, dur: heavy ? 0.26 : 0.16, vol: (heavy ? 0.6 : 0.42) * thud, a: 0.002 }); // the thud
+}
+function impact(o, t, weapon, target, heavy, p) {
+  const armor = target === 'mail' || target === 'plate';
+  if (EDGE[weapon]) {
+    if (armor) metal(o, t, (target === 'plate' ? 1500 : 2100) * p, 0.3, 0.07, [1, 1.33, 2.08, 2.9]); // edge skidding on metal
+    else if (target !== 'shell' && target !== 'straw') {
+      // the cut: a bright tearing hiss plus the faint ring of the edge
+      noise(o, t, { dur: weapon === 'dagger' ? 0.06 : 0.1, vol: 0.5, f: 3600 * p, f1: 1900, q: 1.1 });
+      noise(o, t + 0.01, { dur: 0.05, vol: 0.22, type: 'highpass', f: 5000 });
+      osc(o, t, { f: (weapon === 'dagger' ? 5200 : 4300) * p, dur: 0.12, vol: 0.025, a: 0.001 });
+    }
+    if (weapon === 'axe') heavy = true;
+  } else if (weapon === 'blunt' || weapon === 'fist') {
+    if (armor) metal(o, t, 330 * p, 0.25, 0.08, [1, 1.7, 2.6]); // dull clank
+    noise(o, t, { dur: 0.18, vol: 0.32, type: 'lowpass', f: 420, brown: true }); // weight
+    heavy = weapon === 'blunt';
+  } else if (weapon === 'staff') { // knock of hardwood
+    for (const [f, d, a] of [[520, 0.12, 0.16], [1290, 0.08, 0.08], [2150, 0.05, 0.04]]) osc(o, t, { f: f * p, dur: d, vol: a, a: 0.001 });
+  } else if (weapon === 'bite') { // teeth snapping shut and tearing
+    noise(o, t - 0.03, { dur: 0.03, vol: 0.4, f: 3200, q: 2 });
+    noise(o, t + 0.02, { dur: 0.16, a: 0.02, vol: 0.28, f: 1300 * p, f1: 650, q: 1.4 });
+  } else if (weapon === 'claw') {
+    for (let i = 0; i < 3; i++) noise(o, t + i * 0.035, { dur: 0.05, vol: 0.26, f: 2600 * p, f1: 1700, q: 2 });
+  } else if (weapon === 'gore') { // tusk: heavy shove and a ripping tear
+    heavy = true;
+    noise(o, t + 0.03, { dur: 0.2, a: 0.03, vol: 0.25, f: 900 * p, f1: 500, q: 1.2 });
+  } else if (weapon === 'pincer') {
+    noise(o, t - 0.04, { dur: 0.02, vol: 0.45, f: 3600, q: 4 }); noise(o, t, { dur: 0.02, vol: 0.5, f: 3200, q: 4 });
+  }
+  // edges cut rather than pound: a lighter thud keeps blades sounding sharp next to clubs and hammers
+  body(o, t, target, heavy, p, EDGE[weapon] && weapon !== 'axe' ? 0.55 : 1);
+}
+function strike(o, t, opts, p) {
+  const weapon = opts.weapon || 'blade', target = opts.target || 'flesh', outcome = opts.outcome || 'hit', style = opts.style || 'normal';
+  const swingAt = BEAST[weapon] ? 0.02 : 0, hitAt = opts.contact ?? 0.15;
+  if (style !== 'charge') whoosh(o, t + swingAt, weapon, p, outcome === 'crit' || style === 'execute' ? 1.25 : 1);
+  const th = t + hitAt;
+  if (outcome === 'miss') return;
+  if (outcome === 'parry') { // steel meets steel
+    metal(o, th, 1350 * p, 0.6, 0.12, [1, 1.47, 2.09, 2.73, 3.6]);
+    noise(o, th, { dur: 0.05, vol: 0.4, type: 'highpass', f: 4000 });
+    return;
+  }
+  const heavy = outcome === 'crit' || style === 'heavy' || style === 'execute' || style === 'charge';
+  if (style === 'charge') { // shoulder slam at the end of a charge
+    osc(o, th, { f: 80, f1: 30, dur: 0.35, vol: 0.45, a: 0.002 });
+    noise(o, th, { dur: 0.25, vol: 0.3, type: 'lowpass', f: 600, brown: true });
+    body(o, th, target, true, p);
+    return;
+  }
+  impact(o, th, weapon, target, heavy, p);
+  if (style === 'rend') { // a long tearing pull through the wound
+    noise(o, th + 0.03, { dur: 0.32, a: 0.04, vol: 0.28, f: 2200 * p, f1: 800, q: 1.5 });
+    noise(o, th + 0.05, { dur: 0.2, vol: 0.18, type: 'lowpass', f: 700 });
+  }
+  if (outcome === 'crit' || style === 'execute') {
+    osc(o, th, { f: 72, f1: 28, dur: 0.45, vol: 0.42, a: 0.003 }); // deep boom under the hit
+    if (EDGE[weapon] && target !== 'mail' && target !== 'plate') noise(o, th + 0.04, { dur: 0.1, vol: 0.25, f: 3400 * p, f1: 2000, q: 2 }); // second bite of the edge
+    else noise(o, th + 0.02, { dur: 0.22, vol: 0.28, type: 'lowpass', f: 320, brown: true }); // crunch
+    if (target !== 'straw') for (let i = 0; i < 4; i++) noise(o, th + 0.02 + Math.random() * 0.09, { dur: 0.015, vol: 0.18, type: 'highpass', f: 2500 }); // cracks
+  }
+}
+
 // ---------- listener & positional sounds ----------
 const L = { x: 0, z: 0, yaw: 0 };
 export function setListener(x, z, yaw) { L.x = x; L.z = z; L.yaw = yaw; }
@@ -144,9 +260,10 @@ export function stopCast() {
 export function sfx(name, opts = {}) {
   if (muted || !ac()) return;
   const sp = spatial(opts.pos, opts.range); if (!sp) return;
-  const t = ctx.currentTime + 0.005, v = (opts.vol ?? 1) * sp.vol, o = out(sfxBus, v, sp.pan);
+  const t = ctx.currentTime + 0.005 + (opts.delay || 0), v = (opts.vol ?? 1) * sp.vol, o = out(sfxBus, v, sp.pan);
   const p = rnd(0.93, 1.07); // per-play pitch variation keeps repeats from sounding robotic
   switch (name) {
+    case 'strike': strike(o, t, opts, p); break;
     case 'swing':
       noise(o, t, { dur: 0.2, a: 0.03, vol: 0.35, f: 2600 * p, f1: 500, q: 1.4 });
       break;

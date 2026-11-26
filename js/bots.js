@@ -4,7 +4,7 @@ import { SPAWNS, NPCS, XP_TABLE, MAX_LEVEL, GRAVEYARD, MOBS } from './data.js';
 import { heightAt, collide, isWater, WATER_Y } from './world.js';
 import { makeHumanoid, animateModel } from './models.js';
 import {
-  G, attachModel, dealDamage, projectile, dist2d, turnTo, pillarEffect, tickAuras, startEvade, castFx,
+  G, attachModel, dealDamage, projectile, dist2d, turnTo, pillarEffect, tickAuras, startEvade, castFx, strikeSound,
 } from './game.js';
 import * as UI from './ui.js';
 import { cityRoute, insideCity } from './city.js';
@@ -121,7 +121,7 @@ function makeBotModel(b) {
     if (Math.random() < 0.45) look.hat = pick([0x553388, 0x2a2a6a, 0x8a2a2a, 0x3a5a3a]);
     if (b.level >= 7 && Math.random() < 0.4) look.cape = pick([0x2a2a6a, 0x8a2a0a]);
   }
-  return makeHumanoid(look);
+  const m = makeHumanoid(look); m.weaponType = look.weapon; return m;
 }
 
 function createBot(level, start) {
@@ -138,6 +138,7 @@ function createBot(level, start) {
   b.pos.set(start.x, heightAt(start.x, start.z), start.z);
   b.lastPos.copy(b.pos);
   attachModel(b, makeBotModel(b));
+  b.weapon = b.model.weaponType;
   G.bots.push(b); G.units.push(b);
   UI.createNameplate(b);
   return b;
@@ -222,6 +223,7 @@ function fight(b, dt) {
       b.nextAttack = G.t + 2.6; b.attackStart = G.t;
       const strike = Math.random() < 0.35;
       dealDamage(b, m, (8 + L * 5) * rand(0.85, 1.15) * (strike ? 1.6 : 1), { school: 'physical' });
+      strikeSound(b, m, 'hit', strike ? 'heavy' : 'normal');
     }
   } else {
     if (!b.cast && G.t >= b.nextAttack) b.cast = { name: 'Firebolt', start: G.t, end: G.t + 2.0 };

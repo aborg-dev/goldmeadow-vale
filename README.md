@@ -9,8 +9,12 @@ ES modules don't load over `file://`, so serve the folder over HTTP:
 
 ```sh
 npm start              # python3 serve.py, port 8000
+npm run dev            # same, plus live reload while you edit
 # then open http://localhost:8000
 ```
+
+With `npm run dev`, saving a file under `js/` or `index.html` reloads the game and drops you straight back into
+the world with your character. CSS changes swap in without a reload.
 
 The server listens on all network interfaces, so phones, laptops, and other computers on the same network can play
 too. It prints the addresses to use, such as `http://192.168.1.20:8000`. To keep it to this machine only, run
