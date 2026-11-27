@@ -21,7 +21,7 @@ function pivot(x, y, z) { const g = new THREE.Group(); g.position.set(x, y, z); 
 // mesh with the colours painted on its vertices, so a detailed figure is still a handful of draws.
 const VMAT = texturize(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), 'fabric', 'local');
 const METAL = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: 0x16191d });
-const SKIN = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }); // (faces and hands: no cloth weave)
+const SKIN = new THREE.MeshLambertMaterial({ vertexColors: true }); // (faces and hands: smooth, and no cloth weave)
 const geoCache = new Map();
 const geo = (key, make) => { if (!geoCache.has(key)) geoCache.set(key, make()); return geoCache.get(key); };
 const SPH = (w = 10, h = 7) => geo('s' + w + h, () => new THREE.SphereGeometry(0.5, w, h));
@@ -203,45 +203,66 @@ export function makeHumanoid(o = {}) {
     up.bake(A.root); lo.bake(A.joint); hd.bake(A.end, o.gloves ? VMAT : SKIN);
     torso.add(A.root); arms.push(A);
   }
-  // ---- head: a rounded skull, jaw and chin, ears, a nose, brows and a mouth; eyes that blink
+  // ---- head: one smooth egg of a skull narrowing into the jaw; eyes, brows, nose and mouth set onto its
+  // surface (so nothing floats or sinks); ears; hair over the top and back; eyes that blink
   const head = pivot(0, shY + 0.13, 0); torso.add(head);
-  const hs = gob ? 0.55 : 0.5, hc = hs / 2 + 0.1, front = hs * 0.5;
+  const hs = gob ? 0.55 : 0.5, hc = hs / 2 + 0.1;
+  const RX = hs * 0.5, RY = hs * 0.54, RZ = hs * 0.52;              // the skull's radii
+  /** A point on the face: x across, y up (from the skull's middle); z is where its surface is, plus `out`. */
+  const onFace = (x, y, out = 0) => { const k = Math.max(0.05, 1 - (x / (RX * taper(y))) ** 2 - (y / RY) ** 2); return [x, hc + y, RZ * Math.sqrt(k) * taper(y) + out]; };
+  function taper(y) { return y < 0 ? 1 - 0.16 * Math.min(1, -y / RY) ** 1.5 : 1; } // the jaw narrows below the cheeks
+  const skull = geo('skull' + hs, () => { const g = new THREE.SphereGeometry(1, 18, 14), pos = g.attributes.position; for (let i = 0; i < pos.count; i++) { const y = pos.getY(i), t = taper(y * RY); pos.setXYZ(i, pos.getX(i) * RX * t, y * RY, pos.getZ(i) * RZ * t); } g.computeVertexNormals(); return g; });
   const H = new Parts();
-  H.add(SPH(12, 9), skin, [0, hc + 0.02, 0], [hs * 0.98, hs * 1.08, hs * 1.02]);
-  H.add(SPH(10, 6), skin, [0, hc - 0.12, 0.05], [hs * 0.74, hs * 0.5, hs * 0.78]);                         // jaw
-  H.add(SPH(7, 5), sk, [0, hc - 0.2, front * 0.62], [0.16, 0.1, 0.12]);                                     // chin
-  for (const s of [-1, 1]) H.add(SPH(6, 5), sk, [s * hs * 0.5, hc + 0.01, -0.01], gob ? [0.06, 0.1, 0.08] : [0.07, 0.13, 0.09]); // ears
-  H.add(CONE(0.05, gob ? 0.26 : 0.13, 4), sk, [0, hc - 0.03, front + (gob ? 0.1 : 0.05)], 1, [Math.PI / 2, Math.PI / 4, 0]); // nose
-  H.add(SPH(6, 4), sk, [0, hc - 0.07, front + 0.03], [0.09, 0.05, 0.06]);
+  H.add(skull, skin, [0, hc, 0]);
+  for (const s of [-1, 1]) H.add(SPH(8, 6), sk, [s * RX * 0.98, hc - 0.01, -0.01], gob ? [0.06, 0.1, 0.08] : [0.06, 0.12, 0.09], [0, s * 0.3, 0]); // ears
+  if (gob) for (const s of [-1, 1]) H.add(CONE(0.11, 0.5, 6), skin, [s * (RX + 0.18), hc + 0.07, 0], 1, [0, 0, -s * Math.PI / 2.3]);
+  // the nose: a soft wedge down the middle of the face, its tip just below the eyes
+  const nb = onFace(0, -0.03, -0.01);
+  H.add(SPH(8, 6), sk, [0, nb[1], nb[2] + 0.01], gob ? [0.08, 0.09, 0.1] : [0.05, 0.075, 0.06], [0.25, 0, 0]);
+  if (gob) H.add(CONE(0.045, 0.24, 6), sk, [0, nb[1] - 0.03, nb[2] + 0.12], 1, [Math.PI / 2 + 0.35, 0, 0]); // a long, drooping goblin nose
+  else H.add(SPH(7, 5), sk, [0, nb[1] - 0.03, nb[2] + 0.03], [0.055, 0.045, 0.045]);
+  // brows, just above the eyes, a little angled
   const brow = o.hair ?? darkSkin;
-  for (const s of [-1, 1]) H.add(CUBE(), brow, [s * 0.11, hc + 0.1, front * 0.9], [0.12, 0.035, 0.05], [0, 0, s * -0.12]);
-  H.add(CUBE(), shade(skin, 0.55), [0, hc - 0.13, front * 0.88], [0.13, 0.022, 0.03]);                      // mouth
-  if (gob) for (const s of [-1, 1]) H.add(CONE(0.11, 0.5, 4), skin, [s * 0.44, hc + 0.07, 0], 1, [0, 0, -s * Math.PI / 2.3]);
+  for (const s of [-1, 1]) { const b = onFace(s * 0.1, 0.085, 0.005); H.add(SPH(6, 4), brow, b, [0.11, 0.028, 0.04], [0, s * 0.35, s * -0.12]); }
+  // the mouth: a slight smile (lips a shade darker), and a hint of a chin
+  { const m = onFace(0, -0.115, -0.006), smile = geo('smile', () => new THREE.TorusGeometry(0.055, 0.012, 4, 10, Math.PI * 0.6)); H.add(smile, shade(skin, 0.6), m, [1, 0.6, 1], [0, 0, -Math.PI * 0.8]); }
   if (o.hair) {
-    H.add(SPH(12, 6), o.hair, [0, hc + 0.07, -0.025], [hs * 1.06, hs * 1.0, hs * 1.08]);                    // cap of hair (the face sits in front of it)
-    H.add(SPH(9, 6), o.hair, [0, hc - 0.02, -hs * 0.32], [hs * 0.98, hs * 0.85, hs * 0.5]);                 // the back
-    for (const s of [-1, 1]) H.add(SPH(6, 4), o.hair, [s * hs * 0.46, hc - 0.03, 0.02], [0.08, 0.2, 0.16]); // sideburns
-    H.add(SPH(8, 4), shade(o.hair, 1.08), [0.04, hc + hs * 0.42, front * 0.55], [hs * 0.8, 0.12, 0.2], [0.3, 0, 0.1]); // fringe
+    // over the top and down the back, the hairline above the brows; sideburns; a few locks at the front
+    const cap = geo('haircap', () => new THREE.SphereGeometry(0.5, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.42));
+    H.add(cap, o.hair, [0, hc - 0.005, -0.015], [RX * 2.2, RY * 2.12, RZ * 2.2], [-0.42, 0, 0]);        // over the top, the hairline on the forehead
+    H.add(SPH(12, 8), o.hair, [0, hc - 0.04, -RZ * 0.5], [RX * 2.12, RY * 1.6, RZ * 1.2]);              // the back, wider than the skull (no flicker)
+    for (const s of [-1, 1]) H.add(SPH(6, 5), o.hair, [s * RX * 0.92, hc - 0.02, RZ * 0.25], [0.07, 0.2, 0.12]);
+    for (let i = -2; i <= 2; i++) { const l = onFace(i * 0.07, RY * 0.72, -0.02); H.add(SPH(6, 4), shade(o.hair, 1.06 - Math.abs(i) * 0.03), l, [0.12, 0.08, 0.12], [0.5, 0, i * 0.2]); }
   }
-  if (o.beard) { H.add(SPH(9, 6), o.beard, [0, hc - 0.18, front * 0.55], [hs * 0.84, 0.28, 0.24]); H.add(CONE(0.12, 0.2, 6), o.beard, [0, hc - 0.34, front * 0.58], 1, [Math.PI, 0, 0]); H.add(SPH(7, 4), o.beard, [0, hc - 0.07, front * 0.86], [0.2, 0.05, 0.06]); }
-  if (o.mask) H.add(SPH(12, 5), o.mask, [0, hc - 0.06, 0.01], [hs * 1.05, hs * 0.42, hs * 1.08]);
+  if (o.beard) { const c = onFace(0, -0.16, -0.03); H.add(SPH(12, 8), o.beard, c, [RX * 1.75, 0.3, 0.26]); H.add(CONE(0.11, 0.18, 8), o.beard, [0, c[1] - 0.17, c[2] - 0.02], 1, [Math.PI, 0, 0]);
+    H.add(SPH(8, 5), o.beard, onFace(0, -0.085, 0.01), [0.2, 0.05, 0.06]); } // and a moustache
+  if (o.mask) H.add(SPH(16, 6), o.mask, [0, hc - 0.09, 0.005], [RX * 2.12, RY * 0.6, RZ * 2.14]); // a cloth over the mouth and nose
   if (o.helm) {
-    H.add(HEMI(12, 5), o.helm, [0, hc + 0.06, 0], [hs * 1.12, hs * 1.02, hs * 1.14]);
-    H.add(TOR(hs * 0.56, 0.03, 14), shade(o.helm, 0.75), [0, hc + 0.06, 0], [1, 1.03, 1], [Math.PI / 2, 0, 0]);
-    H.add(CUBE(), shade(o.helm, 0.85), [0, hc + 0.01, front + 0.04], [0.06, 0.2, 0.04]);                    // nasal guard
-    H.add(CYL(0.025, 0.04, 0.22, 5), shade(o.helm, 1.2), [0, hc + hs * 0.58 + 0.1, 0]);                     // crest spike
+    // a dome above the brows, a rim, cheek plates, a crest spike
+    H.add(HEMI(16, 6), o.helm, [0, hc + 0.1, -0.01], [RX * 2.28, RY * 1.9, RZ * 2.3]);
+    H.add(TOR(RX * 1.14, 0.03, 18), shade(o.helm, 0.75), [0, hc + 0.1, -0.01], [1, RZ / RX, 1], [Math.PI / 2, 0, 0]);
+    for (const s of [-1, 1]) H.add(CUBE(), shade(o.helm, 0.9), [s * RX * 1.02, hc - 0.02, 0.02], [0.03, 0.2, 0.16]);
+    H.add(CYL(0.025, 0.04, 0.22, 6), shade(o.helm, 1.2), [0, hc + RY + 0.14, 0]);
   }
   if (o.hat) {
-    H.add(CYL(gob ? 0.5 : 0.55, gob ? 0.5 : 0.55, 0.04, 14), o.hat, [0, hc + hs * 0.42, 0]);               // brim
-    H.add(CYL(0.08, gob ? 0.36 : 0.34, gob ? 0.4 : 0.32, 10), o.hat, [0, hc + hs * 0.42 + (gob ? 0.2 : 0.16), -0.02], 1, [-0.06, 0, 0]);
-    H.add(CONE(0.1, gob ? 0.36 : 0.3, 8), o.hat, [0.03, hc + hs * 0.42 + (gob ? 0.52 : 0.42), -0.1], 1, [-0.5, 0, 0.15]); // the bent tip
-    H.add(TOR(gob ? 0.33 : 0.31, 0.025, 12), shade(o.hat, 0.6), [0, hc + hs * 0.42 + 0.05, -0.01], 1, [Math.PI / 2, 0, 0]); // band
+    const top = hc + RY * 0.72;
+    H.add(CYL(gob ? 0.5 : 0.55, gob ? 0.5 : 0.55, 0.04, 16), o.hat, [0, top, 0]);                              // brim
+    H.add(CYL(0.08, gob ? 0.36 : 0.32, gob ? 0.4 : 0.32, 12), o.hat, [0, top + (gob ? 0.2 : 0.16), -0.02], 1, [-0.06, 0, 0]);
+    H.add(CONE(0.1, gob ? 0.36 : 0.3, 8), o.hat, [0.03, top + (gob ? 0.52 : 0.42), -0.1], 1, [-0.5, 0, 0.15]);  // the bent tip
+    H.add(TOR(gob ? 0.33 : 0.3, 0.025, 14), shade(o.hat, 0.6), [0, top + 0.05, -0.01], 1, [Math.PI / 2, 0, 0]);  // band
   }
   H.bake(head, SKIN);
-  // eyes: their own small mesh, so they can blink (scaled flat)
-  const eyes = pivot(0, hc + 0.045, front * 0.82); head.add(eyes);
-  const E = new Parts();
-  for (const s of [-1, 1]) { E.add(SPH(7, 5), 0xf4f0e8, [s * 0.1, 0, 0], [0.085, 0.07, 0.04]); E.add(SPH(6, 4), 0x2a1c10, [s * 0.1, -0.003, 0.016], [0.045, 0.055, 0.02]); }
+  // eyes: whites, a coloured iris and a glint, on the face's surface; their own mesh, so they blink
+  const ey = onFace(0.1, 0.025, 0);
+  const eyes = pivot(0, ey[1], ey[2] - 0.012); head.add(eyes);
+  const E = new Parts(), iris = gob ? 0xd8b020 : o.eyes ?? 0x3a5a7a;
+  for (const s of [-1, 1]) {
+    const z = onFace(s * 0.1, 0.025, 0)[2] - ey[2] + 0.012;
+    E.add(SPH(10, 8), 0xf4f0e8, [s * 0.1, 0, z - 0.008], [0.075, 0.06, 0.035]);
+    E.add(SPH(8, 6), iris, [s * 0.098, -0.002, z + 0.006], [0.042, 0.048, 0.02]);
+    E.add(SPH(6, 4), 0x0a0806, [s * 0.098, -0.002, z + 0.012], [0.022, 0.026, 0.012]);
+    E.add(SPH(4, 3), 0xffffff, [s * 0.098 + 0.009, 0.01, z + 0.018], [0.01, 0.01, 0.006]);
+  }
   E.bake(eyes, new THREE.MeshLambertMaterial({ vertexColors: true }));
   let cape = null;
   if (o.cape) {
