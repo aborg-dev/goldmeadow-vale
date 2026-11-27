@@ -17,7 +17,7 @@ import { PROTOCOL, registerData, dec } from './wire.js';
 const INTERP_MIN = 0.1, INTERP_MAX = 0.4;
 const SEND_EVERY = 1 / 30;
 // your own player's fields that this browser decides (it moves you); the server's copies are ignored
-const MINE = new Set(['winded', 'pos', 'yaw', 'vy', 'onGround', 'swimming', 'moving', 'moveSpeed', 'sprinting', 'act', 'blocking', 'blockStart',
+const MINE = new Set(['moveRel', 'winded', 'pos', 'yaw', 'vy', 'onGround', 'swimming', 'moving', 'moveSpeed', 'sprinting', 'act', 'blocking', 'blockStart',
   'iframeUntil', 'iframeFrom', 'combo', 'lastLightEnd', 'attackStart', 'attackKind', 'attackLen', 'knock', 'tpSeq', 'lastStam']);
 const LISTS = { mob: 'mobs', npc: 'npcs', bot: 'bots', object: 'objects', node: 'nodes', citizen: 'citizens', player: 'players' };
 
@@ -206,7 +206,7 @@ function frame(dt, input) {
     const i = { fwd: input.fwd, strafe: input.strafe, autorun: input.autorun, sprint: input.sprint, block: input.block, camYaw: input.camYaw, aimYaw: input.aimYaw, aimPitch: input.aimPitch,
       aimPoint: input.aimPoint ? [+input.aimPoint.x.toFixed(2), +input.aimPoint.y.toFixed(2), +input.aimPoint.z.toFixed(2)] : null, ...edges };
     edges = {};
-    send({ s: 'in', i, rtt: +NET.rtt.toFixed(3), lag: +(NET.rtt + NET.interp).toFixed(3), me: { x: +p.pos.x.toFixed(3), y: +p.pos.y.toFixed(3), z: +p.pos.z.toFixed(3), yaw: +p.yaw.toFixed(3), g: p.onGround ? 1 : 0, sw: p.swimming ? 1 : 0, sp: +(p.moveSpeed || 0).toFixed(2), mv: p.moving ? 1 : 0, spr: p.sprinting ? 1 : 0, tp: p.tpSeq | 0 } });
+    send({ s: 'in', i, rtt: +NET.rtt.toFixed(3), lag: +(NET.rtt + NET.interp).toFixed(3), me: { x: +p.pos.x.toFixed(3), y: +p.pos.y.toFixed(3), z: +p.pos.z.toFixed(3), yaw: +p.yaw.toFixed(3), g: p.onGround ? 1 : 0, sw: p.swimming ? 1 : 0, sp: +(p.moveSpeed || 0).toFixed(2), mv: p.moving ? 1 : 0, spr: p.sprinting ? 1 : 0, rel: +(p.moveRel || 0).toFixed(2), tp: p.tpSeq | 0 } });
   }
   const now = performance.now() / 1000;
   if (now - lastPing > 2) { lastPing = now; send({ s: 'ping', c: now }); }

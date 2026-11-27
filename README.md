@@ -112,14 +112,14 @@ takes and how much health it costs.
 
 | Key | Action |
 |---|---|
-| Click the game | Capture the mouse: it turns the camera and aims (Alt or Esc frees it) |
-| W A S D | Move (relative to the camera) |
-| Shift / R | Sprint / autorun |
-| Left click | Attack (combo); mage: firebolt, hold to charge a fireball |
+| Click the game | Capture the mouse: it turns the camera and aims (Esc frees it) |
+| W A S D | Move where the camera looks: you face that way, A/D sidestep, S backs up, keys combine for diagonals |
+| Shift / R | Sprint (you turn and run where you're going) / autorun |
+| Left click | Attack (combo); a sword swing leans toward the nearest enemy in front of you. Mage: firebolt, hold to charge a fireball |
 | Right click (hold) | Block / ward; just before a hit lands, it parries |
-| Middle click / F | Heavy attack; mage: Frost Shard |
-| Ctrl, or Space while blocking | Dodge roll; mage: blink |
-| Space | Jump |
+| Shift + click, middle click, F | Heavy attack; mage: Frost Shard |
+| Space in a fight, Alt, Ctrl | Dodge roll toward where you're moving; mage: blink |
+| Space out of a fight | Jump |
 | E | Use: talk, loot, collect (under the crosshair, or nearest) |
 | 1–6 | Skills, aimed with the crosshair |
 | Mouse wheel | Zoom |

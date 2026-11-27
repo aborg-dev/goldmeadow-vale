@@ -344,7 +344,10 @@ function animHumanoid(m, dt, st, t, sp) {
     legL.joint.rotation.x = damp(legL.joint.rotation.x, 1.1, 12, dt); legR.joint.rotation.x = damp(legR.joint.rotation.x, 0.7, 12, dt);
     legL.root.rotation.y = legR.root.rotation.y = 0;
   } else {
-    legL.root.rotation.y = legR.root.rotation.y = 0;
+    // stepping sideways (or back on a diagonal): the legs swing toward where you're going while the body faces ahead
+    const tw = Math.max(-1.1, Math.min(1.1, st.strafe || 0)) * mk;
+    m.legTwist = damp(m.legTwist || 0, tw, 10, dt);
+    legL.root.rotation.y = legR.root.rotation.y = m.legTwist;
     legL.root.rotation.x = s * A; legR.root.rotation.x = -s * A;
     // knee bends while the leg swings forward, plus a little on contact
     const kneeAmt = 0.25 + run * 0.9;

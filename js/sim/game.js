@@ -1223,7 +1223,7 @@ export function updatePlayer(dt, input) {
   applyKnock(p, dt);
   const acting = !!p.act && p.act.kind !== 'dodge' || p.blocking;
   if (p.remote) {
-    if (me) { p.yaw = me.yaw; p.onGround = !!me.g; p.swimming = !!me.sw; speed = me.sp || 0; p.moving = !!me.mv; p.sprinting = !!me.spr && !acting && p.stam > 1; }
+    if (me) { p.yaw = me.yaw; p.onGround = !!me.g; p.swimming = !!me.sw; speed = me.sp || 0; p.moving = !!me.mv; p.sprinting = !!me.spr && !acting && p.stam > 1; p.moveRel = +me.rel || 0; }
     if (p.sprinting) { p.stam = Math.max(0, p.stam - 9 * dt); p.lastStam = G.t; }
     if (p.moving) {
       if (p.cast && p.cast.id !== '_bolt') interruptCast();
@@ -1231,23 +1231,31 @@ export function updatePlayer(dt, input) {
     }
   } else {
     const rooted = hasAura(p, 'root') || hasAura(p, 'stun') || staggered(p);
-    // face the crosshair while attacking, blocking or casting; otherwise the way you're walking
+    // like a modern action game: attacking, blocking or casting, you face the crosshair; walking, you
+    // face where the camera looks and the keys sidestep and back up; sprinting, you run where you're
+    // going. Standing still, the camera goes round you freely.
+    const lookYaw = input.camYaw ?? camYaw;
     if (acting) p.yaw = turnTo(p.yaw, camYaw, dt * 18);
-    else if (moveYaw != null && !rooted && mult > 0) p.yaw = turnTo(p.yaw, moveYaw, dt * 12);
+    else if (moveYaw != null && !rooted && mult > 0) p.yaw = turnTo(p.yaw, input.sprint && !p.winded && p.stam > 1 ? moveYaw : lookYaw, dt * 14);
     // run out of breath and you can't sprint again until you've got some back (no stop-start stutter)
     if (p.stam < 1) p.winded = true; else if (p.stam >= p.maxStam * 0.3) p.winded = false;
     p.sprinting = !!input.sprint && moveYaw != null && !acting && !p.winded && !p.swimming;
     if (p.sprinting) { p.stam = Math.max(0, p.stam - 9 * dt); p.lastStam = G.t; }
+    p.moveRel = 0;
     if (moveYaw != null && !rooted && mult > 0) {
-      let sp = 7.5 * (p.sprinting ? 1.45 : 1) * mult;
+      // which way you're going, against the way you face: sidesteps a little slower, backing up slower still
+      let rel = moveYaw - p.yaw; while (rel > Math.PI) rel -= Math.PI * 2; while (rel < -Math.PI) rel += Math.PI * 2;
+      const fwd = Math.cos(rel), back = fwd < -0.35;
+      let sp = 7.5 * (p.sprinting ? 1.45 : fwd >= 0 ? 1 - 0.12 * (1 - fwd) : 0.88 + 0.2 * fwd) * mult;
       if (p.swimming) sp *= 0.65;
       sp *= slowFactor(p);
       const step = sp * dt;
       const nx = p.pos.x + Math.sin(moveYaw) * step, nz = p.pos.z + Math.cos(moveYaw) * step;
       const h0 = surfaceAt(p.pos.x, p.pos.z, p.pos.y), h1 = surfaceAt(nx, nz, p.pos.y);
       if ((h1 - h0) / step < 1.6 || p.swimming || h1 < h0) { p.pos.x = nx; p.pos.z = nz; }
-      // the legs: forward, or backward when backing away while facing the aim
-      speed = sp * (acting && Math.cos(moveYaw - p.yaw) < -0.3 ? -1 : 1);
+      // the legs: forward, or backward when backing away; turned toward the way you're stepping
+      speed = sp * (back ? -1 : 1);
+      p.moveRel = back ? (rel > 0 ? rel - Math.PI : rel + Math.PI) : rel;
     }
     collide(p.pos, p.radius);
   }

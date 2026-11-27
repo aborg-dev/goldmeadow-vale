@@ -237,7 +237,7 @@ function animState(u) {
     case 'player': {
       const c = u.cast;
       return {
-        speed: u.moveSpeed, attack: actSwing(u), swing: u.attackKind, block: u.blocking, roll: rollOf(u), stagger: staggerOf(u),
+        speed: u.moveSpeed, strafe: u.moveRel || 0, attack: actSwing(u), swing: u.attackKind, block: u.blocking, roll: rollOf(u), stagger: staggerOf(u),
         air: !u.onGround && !u.swimming, swim: u.swimming,
         cast: !!c && c.id !== '_collect' && c.id !== '_gather' && !(c.id === '_craft' && c.recipe[0] !== 'a'),
         sit: u.auras.some(a => a.food || a.drink),
