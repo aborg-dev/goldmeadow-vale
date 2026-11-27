@@ -23,6 +23,7 @@ const brain = makeBrain(game, { skill: +(process.env.SKILL ?? 0.6) });
 const input = {};
 let last = performance.now(), maxErr = 0, frames = 0;
 const t0 = performance.now();
+if (process.env.EVENT) setTimeout(() => G.remote('debugEvent', [process.env.EVENT]), 3000);
 if (process.env.DIE) setTimeout(() => { console.log(name + ': dying at', p.pos.x.toFixed(1), p.pos.z.toFixed(1)); G.remote('debugDie', []); }, +process.env.DIE * 1000);
 on('deathScreen', (show) => console.log(name + ': death screen', show, 'dead', p.dead, 'at', p.pos.x.toFixed(1), p.pos.z.toFixed(1)));
 await new Promise((done) => {

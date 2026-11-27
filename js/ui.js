@@ -995,6 +995,7 @@ function updateCrosshair() {
   st.style.opacity = k < 0.995 ? 1 : 0;
   st.firstElementChild.style.width = (k * 100).toFixed(1) + '%';
   st.classList.toggle('low', k < 0.25);
+  st.classList.toggle('winded', !!p.winded); // out of breath: no sprinting until it's back to 30%
   // a mage's charging bolt fills a ring
   const a = p.act, ring = $('chargeRing');
   if (a && a.kind === 'cast') { const c = Math.max(0, Math.min(1, (G.t - a.t0 - 0.25) / a.move.charge)); ring.style.opacity = 1; ring.style.background = `conic-gradient(${c >= 1 ? '#ffd27a' : '#ff8a3a'} ${c * 360}deg, rgba(0,0,0,0.25) 0)`; }

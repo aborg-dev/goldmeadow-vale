@@ -38,7 +38,11 @@ export const SKIP = new Set([
   '_ctx', 'input', 'hitBy', 'march', 'onHit', 'hit', 'netLag', 'remote', 'aim', 'conn', '_s',
   'plan', 'route', 'path', 'goal', 'prevNode', 'evOff', 'loop', 'nextBotScan', 'farTick', 'wanderAt', 'wanderTo',
   'nextCheck', 'sayAt', 'questMarker',
+  // a world event's own state (big, and different every step), and the bots' and townsfolk's working notes
+  'ev', 'event', 'speed', 'wait', 'lastPos', 'stuckCheck', 'readMove', 'routeGoal', 'nextAttack', 'helpCd', 'tagAng', 'tagSp', 'loopI',
+  'node', 'poiseAt', 'specialAt', 'nextSwing', 'combatStart',
 ]);
+/** Numbers are sent to 1/100 (and positions to the centimetre): finer changes aren't worth a message. */
 
 // ---------------------------------------------------------------- encode / decode
 const R = (x) => Math.round(x * 1000) / 1000, R2 = (x) => Math.round(x * 100) / 100; // (positions to the centimetre)
@@ -46,7 +50,7 @@ const R = (x) => Math.round(x * 1000) / 1000, R2 = (x) => Math.round(x * 100) / 
 export function enc(v, ids, depth = 0) {
   if (v == null) return v;
   const t = typeof v;
-  if (t === 'number') return Number.isFinite(v) ? (Number.isInteger(v) ? v : R(v)) : null;
+  if (t === 'number') return Number.isFinite(v) ? (Number.isInteger(v) ? v : R2(v)) : null;
   if (t === 'string' || t === 'boolean') return v;
   if (t !== 'object') return undefined; // functions
   if (v.isVector3) return { $v: [R2(v.x), R2(v.y), R2(v.z)] };

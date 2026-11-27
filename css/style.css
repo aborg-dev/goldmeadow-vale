@@ -155,6 +155,7 @@ body.aiming #crosshair { display: block; }
 #stamBar { position: absolute; left: 50%; top: calc(50% + 34px); width: 120px; margin-left: -60px; height: 6px; border-radius: 3px; background: rgba(0,0,0,.55); border: 1px solid rgba(0,0,0,.8); overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .4s; }
 #stamBar > div { height: 100%; background: linear-gradient(180deg, #ffe08a, #d8a21e); }
 #stamBar.low > div { background: linear-gradient(180deg, #ff9a6a, #d8401e); }
+#stamBar.winded > div { background: repeating-linear-gradient(-45deg, #d8401e 0 5px, #8a2a12 5px 10px); }
 #clickHint { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); color: #f0e6d0; font-size: 14px; background: rgba(0,0,0,.45); padding: 6px 14px; border-radius: 6px; pointer-events: none; display: none; text-shadow: 1px 1px 0 #000; }
 #tCast { display: none; height: 13px; margin-top: 4px; }
 #tCast .fill { background: linear-gradient(180deg, #ffe680, #f0aa20 50%, #9a5a00); }

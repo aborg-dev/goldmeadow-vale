@@ -29,7 +29,7 @@ import { startCraft, train } from '../js/sim/crafting.js';
 import { interactCitizen } from '../js/sim/city.js';
 import { onPlayerChat, interactBot } from '../js/sim/bots.js';
 import { onAny } from '../js/sim/events.js';
-import { EVENTS, eventStatus } from '../js/sim/worldevents.js';
+import { EVENTS, eventStatus, startWorldEvent } from '../js/sim/worldevents.js';
 import { CLASSES } from '../js/sim/data.js';
 import { PROTOCOL, TICK, SNAP_EVERY, registerData, enc, SKIP, audienceOf, placeOf } from '../js/net/wire.js';
 
@@ -40,6 +40,7 @@ const PORT = +(argv[0] || process.env.PORT || 8080);
 const MAX_PLAYERS = 8;
 const NEAR = 220; // events further than this from a player aren't sent to them
 const SEE = 180;  // nor changes to things further than this (they catch up when the player comes near)
+const SEE_TOWNSFOLK = 90; // (the city's people are many, and only matter close up)
 const PROF = process.env.NETPROF ? {} : null; // NETPROF=1: which fields cost the most bandwidth
 if (PROF) process.on('SIGTERM', () => { console.log(Object.entries(PROF).sort((a, b) => b[1] - a[1]).slice(0, 40).map(([k, v]) => k + ' ' + (v / 1024).toFixed(0) + 'K').join('\n')); process.exit(0); });
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -59,10 +60,14 @@ function fieldsOf(u) {
   for (const k of Object.keys(u)) {
     if (SKIP.has(k)) continue;
     const e = enc(u[k], ids, 1);
-    if (e !== undefined) out[k] = JSON.stringify(e);
+    if (e === undefined) continue;
+    const j = JSON.stringify(e);
+    if (j.length > 4000) { if (!tooBig.has(k)) { tooBig.add(k); log(`not sending ${u.kind}.${k}: ${j.length} bytes (add it to SKIP in js/net/wire.js if the browser doesn't need it)`); } continue; }
+    out[k] = j;
   }
   return out;
 }
+const tooBig = new Set();
 const parseFields = (f) => { const o = {}; for (const k in f) o[k] = JSON.parse(f[k]); return o; };
 
 // what the simulation says, as it says it: [encoded event, audience, owner, place]
@@ -92,7 +97,7 @@ const RPC = {
   releaseSpirit, destroyItem, openLoot, startCollect, interruptCast, startCraft, train, interactCitizen, onPlayerChat, interactBot,
   setTarget,
 };
-if (process.env.NET_DEBUG) RPC.debugDie = () => dealDamage(null, G.player, 1e6); // (tests only)
+if (process.env.NET_DEBUG) { RPC.debugDie = () => dealDamage(null, G.player, 1e6); RPC.debugEvent = (id) => startWorldEvent(id); } // (tests only)
 
 function join(ws, msg) {
   if (PASSWORD && msg.password !== PASSWORD) {
@@ -109,7 +114,7 @@ function join(ws, msg) {
   while (taken.has(save.name)) save.name += 'a';
   const p = createPlayer(save, { keep: true });
   p.remote = true; p.input = { ...BLANK }; p.netLag = 0.15;
-  const c = { ws, p, cache: new Map(), joined: G.t, rpcBudget: 20, pending: [] };
+  const c = { ws, p, cache: new Map(), joined: G.t, rpcBudget: 20, pending: [], gone: [] };
   ws.client = c; clients.add(c);
   // everything there is, as it is now
   const all = [];
@@ -144,7 +149,7 @@ function onMessage(ws, raw) {
     for (const k of ['fwd', 'strafe', 'autorun', 'sprint', 'block', 'camYaw', 'aimYaw', 'aimPitch']) cur[k] = i[k];
     cur.aimPoint = i.aimPoint ? new (p.pos.constructor)(i.aimPoint[0], i.aimPoint[1], i.aimPoint[2]) : null;
     if (msg.me && validMove(p, msg.me)) cur.me = msg.me;
-    if (msg.rtt != null) p.netLag = Math.max(0.05, Math.min(0.45, msg.rtt + 0.1));
+    if (msg.lag != null || msg.rtt != null) p.netLag = Math.max(0.05, Math.min(0.5, msg.lag ?? msg.rtt + 0.1)); // (how late they see things: hits on them wait that long)
   } else if (msg.s === 'rpc') {
     const fn = RPC[msg.n];
     if (!fn || c.rpcBudget <= 0) return;
@@ -160,6 +165,13 @@ function validMove(p, me) {
   const d = Math.hypot(me.x - p.pos.x, me.z - p.pos.z);
   if ((me.tp | 0) !== (p.tpSeq | 0)) return true; // (it's ignored until the client catches up with a respawn)
   return d < 25; // a blink, a charge, a lagging client: all well under this
+}
+// NET_JITTER=<ms> (tests): deliver each snapshot up to that much late, in order, like a relayed connection
+const JITTER = +(process.env.NET_JITTER || 0) / 1000;
+function sendLater(c, msg) {
+  if (!JITTER) return c.ws.send(msg);
+  const at = Math.max(c.nextAt || 0, performance.now() / 1000 + Math.random() ** 2 * JITTER);
+  c.nextAt = at; setTimeout(() => { if (c.ws.readyState === 1) c.ws.send(msg); }, (at - performance.now() / 1000) * 1000);
 }
 const send = (ws, o) => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); };
 
@@ -189,7 +201,7 @@ function step() {
         const f = fieldsOf(ev.u); c.cache.set(ev.id, f);
         c.pending.push(JSON.stringify([ev.type, { $new: ev.id, f: parseFields(f) }]));
       } else if (ev.type === 'despawn') { if (ev.ref != null) { c.cache.delete(ev.ref); c.pending.push(JSON.stringify(['despawn', { $e: ev.ref }])); } }
-      else c.pending.push(ev.data);
+      else { c.pending.push(ev.data); if (PROF) { const key = 'EVENT ' + ev.type; PROF[key] = (PROF[key] || 0) + ev.data.length; } }
     }
   }
   pending = [];
@@ -197,26 +209,32 @@ function step() {
   for (const id of shots) { const u = ents.get(id); if (!u || !G.projectiles.includes(u)) { shots.delete(id); if (u) { ids.delete(u); ents.delete(id); gone.push(id); } } }
   if (++tick % SNAP_EVERY) return;
   // snapshots
-  const cur = new Map();
-  for (const [id, u] of ents) cur.set(id, fieldsOf(u));
+  const cur = new Map(); // an entity's fields, worked out only if some player is near enough to need them
+  const fields = (id, u) => { let f = cur.get(id); if (!f) { f = fieldsOf(u); cur.set(id, f); } return f; };
+  for (const c of clients) for (const id of gone) (c.gone ||= []).push(id);
   const w = G.t - lastWorld > 0.5 ? (lastWorld = G.t, worldStatus()) : null;
   for (const c of clients) {
+    // a connection that can't keep up (a slow or congested link): hold its snapshots back until it has
+    // drained, rather than piling more behind it; it gets everything that changed in the meantime
+    if (c.ws.bufferedAmount > 96 * 1024) { c.held = (c.held || 0) + 1; continue; }
     const e = [];
     const px = c.p.pos.x, pz = c.p.pos.z;
-    for (const [id, f] of cur) {
-      const u = ents.get(id);
-      if (u.pos && u.kind !== 'player' && Math.abs(u.pos.x - px) + Math.abs(u.pos.z - pz) > SEE * 1.3 && Math.hypot(u.pos.x - px, u.pos.z - pz) > SEE) continue;
+    for (const [id, u] of ents) {
+      const see = u.kind === 'citizen' ? SEE_TOWNSFOLK : SEE;
+      if (u.pos && u.kind !== 'player' && (Math.abs(u.pos.x - px) > see || Math.abs(u.pos.z - pz) > see || Math.hypot(u.pos.x - px, u.pos.z - pz) > see)) continue;
+      const f = fields(id, u);
       let have = c.cache.get(id); if (!have) { have = {}; c.cache.set(id, have); }
       let d = null;
       for (const k in f) if (have[k] !== f[k]) { (d ||= {})[k] = f[k]; have[k] = f[k]; }
       for (const k in have) if (!(k in f)) { (d ||= {})[k] = '{"$x":1}'; delete have[k]; }
+      if (d && PROF) for (const k in d) if (d[k].length > 800 && !PROF['BIG ' + k]) { PROF['BIG ' + k] = d[k].length; log('big field', ents.get(id)?.kind, k, d[k].length, d[k].slice(0, 120)); }
       if (d && PROF) for (const k in d) { const u = ents.get(id); const key = (u && u.kind || '?') + '.' + k; PROF[key] = (PROF[key] || 0) + d[k].length + k.length + 4; }
       if (d) e.push(`[${id},{${Object.entries(d).map(([k, v]) => JSON.stringify(k) + ':' + v).join(',')}}]`);
     }
-    for (const id of gone) c.cache.delete(id);
-    const msg = `{"s":"snap","t":${G.t},"d":${G.dayTime},"e":[${e.join(',')}],"ev":[${c.pending.join(',')}],"g":${JSON.stringify(gone)}${w ? ',"w":' + JSON.stringify(w) : ''}}`;
-    c.pending = [];
-    if (c.ws.readyState === 1) { c.ws.send(msg); c.bytes = (c.bytes || 0) + msg.length; }
+    for (const id of c.gone) c.cache.delete(id);
+    const msg = `{"s":"snap","t":${G.t},"d":${G.dayTime},"e":[${e.join(',')}],"ev":[${c.pending.join(',')}],"g":${JSON.stringify(c.gone)}${w || c.held ? ',"w":' + JSON.stringify(w || worldStatus()) : ''}}`;
+    c.pending = []; c.gone = []; c.held = 0;
+    if (c.ws.readyState === 1) { sendLater(c, msg); c.bytes = (c.bytes || 0) + msg.length; }
   }
   gone.length = 0;
 }

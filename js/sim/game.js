@@ -1234,7 +1234,9 @@ export function updatePlayer(dt, input) {
     // face the crosshair while attacking, blocking or casting; otherwise the way you're walking
     if (acting) p.yaw = turnTo(p.yaw, camYaw, dt * 18);
     else if (moveYaw != null && !rooted && mult > 0) p.yaw = turnTo(p.yaw, moveYaw, dt * 12);
-    p.sprinting = !!input.sprint && moveYaw != null && !acting && p.stam > 1 && !p.swimming;
+    // run out of breath and you can't sprint again until you've got some back (no stop-start stutter)
+    if (p.stam < 1) p.winded = true; else if (p.stam >= p.maxStam * 0.3) p.winded = false;
+    p.sprinting = !!input.sprint && moveYaw != null && !acting && !p.winded && !p.swimming;
     if (p.sprinting) { p.stam = Math.max(0, p.stam - 9 * dt); p.lastStam = G.t; }
     if (moveYaw != null && !rooted && mult > 0) {
       let sp = 7.5 * (p.sprinting ? 1.45 : 1) * mult;

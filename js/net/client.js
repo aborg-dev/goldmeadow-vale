@@ -12,16 +12,18 @@ import { emit, silently } from '../sim/events.js';
 import { setRemoteEvents } from '../sim/worldevents.js';
 import { PROTOCOL, registerData, dec } from './wire.js';
 
-const INTERP = 0.12;     // how far in the past everyone else is drawn (s): a little more than a snapshot apart
+// how far in the past everyone else is drawn (s): a little more than a snapshot apart on a steady
+// connection; more on one that delivers unevenly (it adapts to how late snapshots turn up)
+const INTERP_MIN = 0.1, INTERP_MAX = 0.4;
 const SEND_EVERY = 1 / 30;
 // your own player's fields that this browser decides (it moves you); the server's copies are ignored
-const MINE = new Set(['pos', 'yaw', 'vy', 'onGround', 'swimming', 'moving', 'moveSpeed', 'sprinting', 'act', 'blocking', 'blockStart',
+const MINE = new Set(['winded', 'pos', 'yaw', 'vy', 'onGround', 'swimming', 'moving', 'moveSpeed', 'sprinting', 'act', 'blocking', 'blockStart',
   'iframeUntil', 'iframeFrom', 'combo', 'lastLightEnd', 'attackStart', 'attackKind', 'attackLen', 'knock', 'tpSeq', 'lastStam']);
 const LISTS = { mob: 'mobs', npc: 'npcs', bot: 'bots', object: 'objects', node: 'nodes', citizen: 'citizens', player: 'players' };
 
-export const NET = { on: false, ws: null, you: null, rtt: 0.1, status: 'offline', name: '' };
+export const NET = { on: false, ws: null, you: null, rtt: 0.1, status: 'offline', name: '', interp: 0.12, jitter: 0, starved: 0 };
 const ents = new Map(); // id -> entity
-let snaps = [], offset = null, sendT = 0, edges = {}, serverPos = new THREE.Vector3(), lastPing = 0;
+let snaps = [], newest = 0, offset = null, sendT = 0, edges = {}, serverPos = new THREE.Vector3(), lastPing = 0;
 
 /** The address of the game server this page came from, if it came from one. */
 export async function findServer() {
@@ -45,7 +47,7 @@ export function connect(save, url = defaultUrl(), password = '') {
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
       if (m.s === 'welcome') { welcome(m); NET.status = 'online'; resolve(G.player); }
-      else if (m.s === 'snap') { clock(m.t); snaps.push(m); }
+      else if (m.s === 'snap') { clock(m.t); track(m); snaps.push(m); newest = m.t; }
       else if (m.s === 'pong') { const r = performance.now() / 1000 - m.c; NET.rtt = NET.rtt * 0.7 + r * 0.3; }
       else if (m.s === 'full') reject(new Error('The server is full'));
       else if (m.s === 'error') { reject(new Error(m.text)); ws.close(); }
@@ -58,7 +60,7 @@ const send = (o) => { if (NET.ws && NET.ws.readyState === 1) NET.ws.send(JSON.st
 // ---------------------------------------------------------------- the world arrives
 function welcome(m) {
   NET.on = true; NET.you = m.you;
-  G.t = m.t - INTERP; G.dayTime = m.d;
+  G.t = m.t - NET.interp; G.dayTime = m.d;
   for (const [id, f] of m.ents) create(id, f, false);
   G.player = ents.get(m.you);
   G.player.predicted = true;
@@ -78,7 +80,11 @@ function create(id, f, announce = true) {
   if (f.kind === 'mob') personalLoot(u);
   ents.set(id, u); u.netId = id;
   applyFields(u, f, 0, true);
-  if (u.pos) u._s = [[G.t, u.pos.x, u.pos.y, u.pos.z, u.yaw || 0]];
+  if (u.pos) {
+    u._s = [[G.t, u.pos.x, u.pos.y, u.pos.z, u.yaw || 0]];
+    // snapshots already here (still to be played) say where it goes next
+    for (const sn of snaps) for (const [eid, f] of sn.e) if (eid === id && (f.pos || 'yaw' in f)) { const l = u._s[u._s.length - 1], v = f.pos ? f.pos.$v : [l[1], l[2], l[3]]; u._s.push([sn.t, v[0], v[1], v[2], 'yaw' in f ? f.yaw : l[4]]); }
+  }
   const list = LISTS[u.kind];
   if (list) { (G[list] ||= []).push(u); }
   if (u.kind !== 'object' && u.kind !== 'node' && !isShot(u)) G.units.push(u);
@@ -98,6 +104,22 @@ function remove(id) {
   return u;
 }
 
+/**
+ * Where everyone is, as soon as a snapshot arrives (the rest of it plays when the render time reaches
+ * it): smoothing needs the position after the one being drawn, so it can slide toward it.
+ */
+function track(m) {
+  for (const [id, f] of m.e) {
+    if (!('pos' in f) && !('yaw' in f)) continue;
+    const u = ents.get(id); if (!u || u === G.player) continue;
+    const s = (u._s ||= []), last = s[s.length - 1];
+    const v = f.pos && f.pos.$v ? f.pos.$v : last ? [last[1], last[2], last[3]] : [u.pos.x, u.pos.y, u.pos.z];
+    const yaw = 'yaw' in f ? f.yaw : last ? last[4] : u.yaw;
+    s.push([m.t, v[0], v[1], v[2], yaw]);
+    if (s.length > 12) s.splice(0, s.length - 12);
+  }
+}
+
 /** Copy a snapshot's fields onto an entity (t: the snapshot's time, for smoothing positions). */
 function applyFields(u, f, t, fresh = false) {
   const mine = u === G.player && !fresh;
@@ -105,13 +127,11 @@ function applyFields(u, f, t, fresh = false) {
     const raw = f[k];
     if (raw && raw.$x) { delete u[k]; continue; }
     if (mine && MINE.has(k)) { mineField(u, k, raw); continue; }
-    if (k === 'pos' && !fresh) { const v = raw.$v; (u._s ||= []).push([t, v[0], v[1], v[2], u._yaw ?? u.yaw]); continue; }
-    if (k === 'yaw' && !fresh) { u._yaw = raw; const s = u._s && u._s[u._s.length - 1]; if (s && s[0] === t) s[4] = raw; else (u._s ||= []).push(s ? [t, s[1], s[2], s[3], raw] : [t, u.pos.x, u.pos.y, u.pos.z, raw]); continue; }
+    if ((k === 'pos' || k === 'yaw') && !fresh) continue; // (already taken when the snapshot arrived: track())
     if (k === 'staggerUntil' && u === G.player && raw > G.t) { u.act = null; u.blocking = false; } // the server staggered you
     if (k === 'pos') { const v = raw.$v; u.pos.set(v[0], v[1], v[2]); continue; }
     u[k] = dec(raw, ents);
   }
-  if (u._s && u._s.length > 8) u._s.splice(0, u._s.length - 8);
 }
 /** The server's view of something this browser decides for its own player. */
 function mineField(p, k, raw) {
@@ -123,17 +143,24 @@ function mineField(p, k, raw) {
 // ---------------------------------------------------------------- time
 function clock(serverT) {
   const sample = serverT - performance.now() / 1000;
-  if (offset == null || sample > offset + 0.25 || sample < offset - 1) offset = sample;
-  else offset += (sample - offset) * (sample > offset ? 0.2 : 0.02); // a late snapshot barely moves it; an early one, quickly
+  if (offset == null || sample > offset + 0.25 || sample < offset - 1.5) offset = sample;
+  else offset += (sample - offset) * (sample > offset ? 0.2 : 0.01); // a late snapshot barely moves it; an early one, quickly
+  // how late snapshots arrive (behind the earliest ones): the smoothing delay covers most of that
+  const late = Math.max(0, offset - sample);
+  NET.jitter = Math.max(late, NET.jitter * 0.985);
+  const want = Math.min(INTERP_MAX, Math.max(INTERP_MIN, 0.075 + NET.jitter));
+  NET.interp += (want - NET.interp) * (want > NET.interp ? 0.25 : 0.01); // widen fast, narrow slowly
 }
-const renderTime = () => performance.now() / 1000 + offset - INTERP;
+const renderTime = () => performance.now() / 1000 + offset - NET.interp;
 
 // ---------------------------------------------------------------- every frame
 /** Instead of updateGame(): play the server's snapshots, smooth everyone, move your own player. */
 export function netFrame(dt, input) {
   if (!NET.on && !snaps.length) return;
-  const rt = renderTime();
-  G.t = Math.max(G.t, Math.min(rt, G.t + dt * 1.5)); // never backwards; catch up gently
+  // the clock runs a little fast or slow to drift onto the render time, never jumping (or going back)
+  const rt = renderTime(), err = rt - G.t;
+  G.t += Math.abs(err) > 1 ? err : dt * Math.max(0.75, Math.min(1.3, 1 + err * 2));
+  if (snaps.length === 0 && newest < G.t) NET.starved++;
   if (snaps.length > 30) while (snaps.length > 2) play(snaps.shift()); // fell behind (a hidden tab): skip ahead
   while (snaps.length && snaps[0].t <= G.t) play(snaps.shift());
   smooth(G.t);
@@ -149,7 +176,7 @@ export function netFrame(dt, input) {
     const i = { fwd: input.fwd, strafe: input.strafe, autorun: input.autorun, sprint: input.sprint, block: input.block, camYaw: input.camYaw, aimYaw: input.aimYaw, aimPitch: input.aimPitch,
       aimPoint: input.aimPoint ? [+input.aimPoint.x.toFixed(2), +input.aimPoint.y.toFixed(2), +input.aimPoint.z.toFixed(2)] : null, ...edges };
     edges = {};
-    send({ s: 'in', i, rtt: +NET.rtt.toFixed(3), me: { x: +p.pos.x.toFixed(3), y: +p.pos.y.toFixed(3), z: +p.pos.z.toFixed(3), yaw: +p.yaw.toFixed(3), g: p.onGround ? 1 : 0, sw: p.swimming ? 1 : 0, sp: +(p.moveSpeed || 0).toFixed(2), mv: p.moving ? 1 : 0, spr: p.sprinting ? 1 : 0, tp: p.tpSeq | 0 } });
+    send({ s: 'in', i, rtt: +NET.rtt.toFixed(3), lag: +(NET.rtt + NET.interp).toFixed(3), me: { x: +p.pos.x.toFixed(3), y: +p.pos.y.toFixed(3), z: +p.pos.z.toFixed(3), yaw: +p.yaw.toFixed(3), g: p.onGround ? 1 : 0, sw: p.swimming ? 1 : 0, sp: +(p.moveSpeed || 0).toFixed(2), mv: p.moving ? 1 : 0, spr: p.sprinting ? 1 : 0, tp: p.tpSeq | 0 } });
   }
   const now = performance.now() / 1000;
   if (now - lastPing > 2) { lastPing = now; send({ s: 'ping', c: now }); }
@@ -181,7 +208,13 @@ function smooth(t) {
     while (i > 0 && s[i - 1][0] > t) i--;
     if (i === 0) { set(u, s[0]); continue; }
     const a = s[i - 1], b = s[i];
-    if (t >= b[0]) { set(u, b); continue; }
+    if (t >= b[0]) {
+      // past the newest snapshot (it's late): keep going the way it was, briefly, rather than freeze
+      const over = Math.min(t - b[0], 0.25), span = b[0] - a[0];
+      if (over > 0 && span > 0.01 && span < 0.5 && Math.hypot(b[1] - a[1], b[3] - a[3]) < 6) { const k = over / span; u.pos.set(b[1] + (b[1] - a[1]) * k, b[2] + (b[2] - a[2]) * k, b[3] + (b[3] - a[3]) * k); u.yaw = b[4]; }
+      else set(u, b);
+      continue;
+    }
     const k = (t - a[0]) / Math.max(1e-6, b[0] - a[0]);
     if (Math.hypot(b[1] - a[1], b[3] - a[3]) > 15) { set(u, k < 0.5 ? a : b); continue; } // a jump (respawn, blink): no sliding
     u.pos.set(a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[3] + (b[3] - a[3]) * k);
