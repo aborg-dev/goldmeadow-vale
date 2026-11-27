@@ -103,9 +103,9 @@ function render(t) {
 }
 
 // ---------------- input ----------------
-// Action combat (sim/combat.js), keyboard and mouse like a modern action game: click the game to capture
-// the mouse, which then turns the camera; W A S D move relative to it (A/D sidestep, S backs up) with you
-// facing where it looks; the crosshair is where you attack. Esc or opening a window frees the cursor.
+// Action combat (sim/combat.js), keyboard and mouse in the manner of Valheim: click the game to capture the
+// mouse, which then turns the camera; W A S D move relative to it (A/D sidestep, S backs up) with you facing
+// where it looks; the crosshair is where you attack. Alt, Esc or opening a window frees the cursor.
 const keys = new Set();
 const mouse = { left: false, right: false, lastX: 0, lastY: 0 };
 const cam = { yaw: Math.PI, pitch: 0.28, dist: 7.5, targetDist: 7.5 };
@@ -134,11 +134,11 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (k === 'tab') { e.preventDefault(); return; }
-  if (k === 'alt') { e.preventDefault(); if (!e.repeat) press.dodge = true; return; } // a dodge (the browser's menu key does nothing here)
+  if (k === 'alt') { e.preventDefault(); unlockMouse(); return; }
   if (e.repeat && !'wasd '.includes(k)) return;
   keys.add(k);
-  // Space: in a fight (or with the shield up) it rolls; otherwise it jumps
-  if (k === ' ') { e.preventDefault(); if (mouse.right || G.player.inCombat) press.dodge = true; else jumpQueued = true; }
+  // Space jumps; with the shield (or ward) up it rolls, as in Valheim
+  if (k === ' ') { e.preventDefault(); if (mouse.right) press.dodge = true; else jumpQueued = true; }
   if (k === 'control') press.dodge = true;
   if (k >= '1' && k <= '9') { const id = CLASSES[G.player.cls].abilities[+k - 1]; if (id) press.skill = id; }
   if (k === 'f') press.heavy = true;
@@ -179,7 +179,7 @@ canvas.addEventListener('mousedown', (e) => {
     lockMouse();
     if (!fakeLock) return;
   }
-  if (e.button === 0) { if (keys.has('shift')) press.heavy = true; else { mouse.left = true; press.attack = true; } } // Shift+click: a heavy attack
+  if (e.button === 0) { mouse.left = true; press.attack = true; }
   if (e.button === 1) press.heavy = true;
   if (e.button === 2) mouse.right = true;
 });
@@ -447,21 +447,9 @@ function frame(now) {
   // where the crosshair is: melee swings toward it, spells fly to it
   const at = aimPoint();
   const far = Math.hypot(at.x - p.pos.x, at.z - p.pos.z) > 3;
-  // a sword swing leans toward the nearest enemy just in front of you (a soft lock, as in Witcher 3)
-  let lockYaw = null;
-  if (p.cls === 'warrior') {
-    let bd = 4.6;
-    for (const m of G.mobs) {
-      if (m.dead || m.hidden || m.state === 'evade' || m.def.dummy && !G.hovered) continue;
-      const d = Math.hypot(m.pos.x - p.pos.x, m.pos.z - p.pos.z) - (m.radius || 0.6);
-      if (d > bd || Math.abs(m.pos.y - p.pos.y) > 3) continue;
-      const a = Math.atan2(m.pos.x - p.pos.x, m.pos.z - p.pos.z), diff = Math.abs(Math.atan2(Math.sin(a - cam.yaw), Math.cos(a - cam.yaw)));
-      if (diff < 0.95) { bd = d; lockYaw = a; }
-    }
-  }
   const input = {
     fwd, strafe, jump: jumpQueued, autorun, sprint: keys.has('shift') || pad.sprint,
-    camYaw: cam.yaw, aimYaw: lockYaw ?? (far ? Math.atan2(at.x - p.pos.x, at.z - p.pos.z) : cam.yaw), aimPoint: at,
+    camYaw: cam.yaw, aimYaw: far ? Math.atan2(at.x - p.pos.x, at.z - p.pos.z) : cam.yaw, aimPoint: at,
     attack: press.attack || pad.attack, attackUp: press.attackUp || pad.attackUp, heavy: press.heavy || pad.heavy,
     dodge: press.dodge || pad.dodge, block: mouse.right || pad.block, skill: press.skill,
   };
