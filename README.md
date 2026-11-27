@@ -113,8 +113,8 @@ takes and how much health it costs.
 | Key | Action |
 |---|---|
 | Click the game | Capture the mouse: it turns the camera and aims (Alt or Esc frees it) |
-| W A S D | Move where the camera looks: you face that way, A/D sidestep, S backs up, keys combine for diagonals |
-| Shift / R | Sprint (you turn and run where you're going) / autorun |
+| W A S D | Move, relative to the camera: you turn and run that way. While blocking, attacking or casting you keep facing the crosshair, and A/D sidestep, S backs up |
+| Shift / R | Sprint / autorun |
 | Left click | Attack (combo), where the crosshair is. Mage: firebolt, hold to charge a fireball |
 | Right click (hold) | Block / ward; just before a hit lands, it parries |
 | Middle click / F | Heavy attack; mage: Frost Shard |

@@ -104,8 +104,9 @@ function render(t) {
 
 // ---------------- input ----------------
 // Action combat (sim/combat.js), keyboard and mouse in the manner of Valheim: click the game to capture the
-// mouse, which then turns the camera; W A S D move relative to it (A/D sidestep, S backs up) with you facing
-// where it looks; the crosshair is where you attack. Alt, Esc or opening a window frees the cursor.
+// mouse, which then turns the camera; W A S D move relative to it and you turn to run that way, except while
+// blocking or attacking (then you face the crosshair and sidestep); the crosshair is where you attack. Alt, Esc
+// or opening a window frees the cursor.
 const keys = new Set();
 const mouse = { left: false, right: false, lastX: 0, lastY: 0 };
 const cam = { yaw: Math.PI, pitch: 0.28, dist: 7.5, targetDist: 7.5 };

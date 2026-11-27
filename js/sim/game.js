@@ -1231,12 +1231,11 @@ export function updatePlayer(dt, input) {
     }
   } else {
     const rooted = hasAura(p, 'root') || hasAura(p, 'stun') || staggered(p);
-    // like a modern action game: attacking, blocking or casting, you face the crosshair; walking, you
-    // face where the camera looks and the keys sidestep and back up; sprinting, you run where you're
-    // going. Standing still, the camera goes round you freely.
-    const lookYaw = input.camYaw ?? camYaw;
+    // as in Valheim: you turn and run whichever way you go (toward the camera too); attacking, blocking
+    // or casting, you face the crosshair, and then the keys sidestep and back up. Standing still, the
+    // camera goes round you freely.
     if (acting) p.yaw = turnTo(p.yaw, camYaw, dt * 18);
-    else if (moveYaw != null && !rooted && mult > 0) p.yaw = turnTo(p.yaw, input.sprint && !p.winded && p.stam > 1 ? moveYaw : lookYaw, dt * 14);
+    else if (moveYaw != null && !rooted && mult > 0) p.yaw = turnTo(p.yaw, moveYaw, dt * 12);
     // run out of breath and you can't sprint again until you've got some back (no stop-start stutter)
     if (p.stam < 1) p.winded = true; else if (p.stam >= p.maxStam * 0.3) p.winded = false;
     p.sprinting = !!input.sprint && moveYaw != null && !acting && !p.winded && !p.swimming;
@@ -1245,7 +1244,8 @@ export function updatePlayer(dt, input) {
     if (moveYaw != null && !rooted && mult > 0) {
       // which way you're going, against the way you face: sidesteps a little slower, backing up slower still
       let rel = moveYaw - p.yaw; while (rel > Math.PI) rel -= Math.PI * 2; while (rel < -Math.PI) rel += Math.PI * 2;
-      const fwd = Math.cos(rel), back = fwd < -0.35;
+      // (only while you face the crosshair: running free, you turn to go that way at full speed)
+      const fwd = acting ? Math.cos(rel) : 1, back = fwd < -0.35;
       let sp = 7.5 * (p.sprinting ? 1.45 : fwd >= 0 ? 1 - 0.12 * (1 - fwd) : 0.88 + 0.2 * fwd) * mult;
       if (p.swimming) sp *= 0.65;
       sp *= slowFactor(p);
@@ -1255,7 +1255,7 @@ export function updatePlayer(dt, input) {
       if ((h1 - h0) / step < 1.6 || p.swimming || h1 < h0) { p.pos.x = nx; p.pos.z = nz; }
       // the legs: forward, or backward when backing away; turned toward the way you're stepping
       speed = sp * (back ? -1 : 1);
-      p.moveRel = back ? (rel > 0 ? rel - Math.PI : rel + Math.PI) : rel;
+      p.moveRel = !acting ? 0 : back ? (rel > 0 ? rel - Math.PI : rel + Math.PI) : rel;
     }
     collide(p.pos, p.radius);
   }
