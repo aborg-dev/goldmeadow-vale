@@ -615,7 +615,7 @@ export function releaseSpirit() {
 function mobStats(m) {
   const L = m.level, d = m.def;
   const elite = d.elite ? 1 : 0;
-  m.maxHp = Math.round((36 + L * 25) * 1.3 * (d.hpMul || 1) * (elite ? (d.boss ? 2.0 : 3.2) : 1)); // action combat: long enough for a few exchanges
+  m.maxHp = Math.round((36 + L * 25) * 2.0 * (d.hpMul || 1) * (elite ? (d.boss ? 1.05 : 2.4) : 1)); // action combat: a fight is several exchanges, each of which can hurt
   m.hp = m.maxHp;
   const spd = d.atkSpeed || 2.0;
   const mul = (elite ? 1.5 : 1) * spd / 2;
@@ -1297,7 +1297,7 @@ export function updatePlayer(dt, input) {
 
   // regen
   const ooc = !p.inCombat && G.t - p.lastCombat > 4;
-  if (ooc && !p.auras.some(a => a.food)) p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.012 * dt);
+  if (ooc && !p.auras.some(a => a.food)) p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.03 * dt); // fights hurt: catch your breath between them
   if (p.cls === 'mage') {
     const rate = G.t - p.lastManaSpend > 5 ? 0.022 : 0.004;
     p.res = Math.min(p.maxRes, p.res + p.maxRes * rate * dt);

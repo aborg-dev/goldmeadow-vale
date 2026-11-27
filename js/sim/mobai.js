@@ -21,12 +21,12 @@ const D2R = Math.PI / 180;
 const A = (o) => ({ kind: 'arc', range: [0, (o.reach ?? 2) * 0.8], recover: 0.6, cd: 0.8, dmg: 1, arc: 80, reach: 2, weight: 1, ...o }); // starts well inside its reach
 export const KITS = {
   wolf: { style: 'skirmish', pref: 4.2, speed: 7.2, poise: 0.8, moves: {
-    bite: A({ windup: 0.42, recover: 0.55, reach: 1.9, arc: 70, dmg: 0.85, name: 'Bite', weight: 2 }),
-    lunge: { kind: 'lunge', range: [3.4, 8], windup: 0.62, dist: 7, speed: 15, recover: 0.85, cd: 4, dmg: 1.1, knock: 1, name: 'Lunge' },
+    bite: A({ windup: 0.34, recover: 0.5, reach: 1.9, arc: 70, dmg: 0.85, name: 'Bite', weight: 2 }),
+    lunge: { kind: 'lunge', range: [3.4, 8], windup: 0.52, dist: 7, speed: 15, recover: 0.85, cd: 4, dmg: 1.1, knock: 1, name: 'Lunge' },
   } },
   wolf_old: { style: 'skirmish', pref: 4.2, speed: 7.2, poise: 1, moves: {
-    bite: A({ windup: 0.4, recover: 0.5, reach: 1.9, arc: 70, name: 'Bite', weight: 2 }),
-    lunge: { kind: 'lunge', range: [3.4, 8], windup: 0.6, dist: 7, speed: 15, recover: 0.8, cd: 4, dmg: 1.3, knock: 1, name: 'Lunge' },
+    bite: A({ windup: 0.34, recover: 0.45, reach: 1.9, arc: 70, name: 'Bite', weight: 2 }),
+    lunge: { kind: 'lunge', range: [3.4, 8], windup: 0.5, dist: 7, speed: 15, recover: 0.8, cd: 4, dmg: 1.3, knock: 1, name: 'Lunge' },
     howl: { kind: 'howl', range: [0, 30], windup: 0.9, recover: 0.4, cd: 25, name: 'Howl', when: (m) => G.mobs.some(o => o !== m && !o.dead && o.def.beast && dist2d(o.pos, m.pos) < 15) },
   } },
   alpha: { style: 'skirmish', pref: 4.6, speed: 7.6, poise: 2.2, moves: {
@@ -118,9 +118,9 @@ export const KITS = {
   } },
   vex: { style: 'skirmish', pref: 3.2, speed: 7.5, poise: 2, moves: {
     flurry: A({ windup: 0.36, recover: 0.08, reach: 2.3, arc: 80, dmg: 0.7, name: 'Flurry', next: 'flurry2', weight: 2 }),
-    flurry2: A({ windup: 0.2, recover: 0.08, reach: 2.3, arc: 80, dmg: 0.7, name: 'Flurry', next: 'flurry3', weight: 0 }),
-    flurry3: A({ windup: 0.2, recover: 0.08, reach: 2.3, arc: 80, dmg: 0.7, name: 'Flurry', next: 'flurry4', weight: 0 }),
-    flurry4: A({ windup: 0.32, recover: 0.8, reach: 2.4, arc: 80, dmg: 1.1, heavy: true, name: 'Flurry', weight: 0 }),
+    flurry2: A({ windup: 0.3, recover: 0.08, reach: 2.3, arc: 80, dmg: 0.55, name: 'Flurry', next: 'flurry3', weight: 0 }),
+    flurry3: A({ windup: 0.3, recover: 0.08, reach: 2.3, arc: 80, dmg: 0.55, name: 'Flurry', next: 'flurry4', weight: 0 }),
+    flurry4: A({ windup: 0.4, recover: 1.0, reach: 2.4, arc: 80, dmg: 1.1, heavy: true, name: 'Flurry', weight: 0 }),
     knives: { kind: 'proj', range: [5, 16], windup: 0.6, recover: 0.5, cd: 5, dmg: 0.8, name: 'Fan of Knives', proj: { speed: 26, size: 0.14, color: 0xc8ccd4, count: 3, spread: 18 }, dot: { k: 0.4, name: 'Poisoned Blade' } },
     smoke: { kind: 'vanish', range: [2, 12], windup: 0.5, recover: 0, cd: 12, name: 'Smoke Bomb', then: 'backstab' },
     backstab: A({ windup: 0.55, recover: 0.8, reach: 2.4, arc: 80, dmg: 1.8, heavy: true, name: 'Backstab', weight: 0 }),
@@ -311,9 +311,9 @@ function strikeNow(m, mv, tgt) {
 }
 function endActive(m) { if (m.ai) { m.ai.phase = 'recover'; m.ai.t0 = G.t; } return 0; }
 // enemies hit hard: each hit you take matters, and the ones you avoid are what make you good
-export const MOB_DAMAGE = 2.0;
+export const MOB_DAMAGE = 3.0; // a same-level creature's hit takes a fifth of your health or so: dodge it
 function hit(m, mv, u) {
-  const dmg = rand(m.dmg[0], m.dmg[1]) * (mv.dmg ?? 1) * MOB_DAMAGE * (m.def.boss && m.def.elite ? 0.6 : 1) * (m.minion ? 0.6 : 1); // bosses: telegraphed, so less of a damage bonus
+  const dmg = rand(m.dmg[0], m.dmg[1]) * (mv.dmg ?? 1) * MOB_DAMAGE * (m.def.boss && m.def.elite ? 0.33 : 1) * (m.minion ? 0.6 : 1); // bosses: telegraphed, so less of a damage bonus
   if (u.kind === 'escort') { u.hp = Math.max(0, u.hp - dmg); emit('hit', u, { amount: Math.round(dmg), src: m }); return; }
   landHit(m, u, mv, dmg, { school: mv.school, dot: mv.dot });
 }

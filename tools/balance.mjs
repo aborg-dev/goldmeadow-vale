@@ -56,7 +56,7 @@ const pad = (s, n) => String(s).padEnd(n);
 console.log(`${N} fights each; win% / median seconds / median health lost\n`);
 console.log(pad('creature (level)', 26) + ['warrior', 'mage'].map(c => SKILLS.map(([n]) => pad(`${c[0]}-${n}`, 18)).join('')).join(''));
 for (const type of TYPES) {
-  for (const count of type === 'rat' || type === 'wolf' || type === 'hollow_rat' ? [1, 3] : [1]) {
+  for (const count of type === 'rat' || type === 'wolf' || type === 'hollow_rat' ? [1, +(process.env.PACK || 3)] : [1]) {
     const def = D.MOBS[type], level = Math.round((def.lv[0] + def.lv[1]) / 2);
     let row = pad(`${def.name}${count > 1 ? ' x' + count : ''} (${level})`, 26);
     for (const cls of ['warrior', 'mage']) for (const [, sk] of SKILLS) {
