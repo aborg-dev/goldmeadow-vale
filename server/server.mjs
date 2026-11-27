@@ -135,7 +135,7 @@ function leave(c) {
   for (const m of G.mobs) if (m.state === 'combat' && m.target === p) startEvade(m);
   G.players.splice(G.players.indexOf(p), 1);
   removeUnit(p);
-  log(`${p.name} left: ${clients.size} playing`);
+  log(`${p.name} left: ${clients.size} playing${c.claimed || c.refused ? `; hits claimed ${c.claimed || 0}, refused ${JSON.stringify(c.refused || {})}` : ''}`);
   for (const o of clients) sendChat(o, `${p.name} has left the game.`);
 }
 const sendChat = (c, text) => c.pending.push(JSON.stringify(['chat', text, 'sys']));
@@ -144,7 +144,7 @@ function onMessage(ws, raw) {
   let msg; try { msg = JSON.parse(raw); } catch (e) { return; }
   const c = ws.client;
   if (msg.s === 'join') return c ? null : join(ws, msg);
-  if (msg.s === 'ping') return send(ws, { s: 'pong', c: msg.c, t: G.t });
+  if (msg.s === 'ping') return LAG ? setTimeout(() => send(ws, { s: 'pong', c: msg.c, t: G.t }), LAG * 1000) : send(ws, { s: 'pong', c: msg.c, t: G.t });
   if (!c) return;
   const p = c.p;
   if (msg.s === 'in') {
@@ -174,8 +174,13 @@ function onMessage(ws, raw) {
 function claim(c, cl) {
   const p = c.p, m = ents.get(cl && cl.e);
   c.claimBudget = Math.min(24, (c.claimBudget ?? 24));
-  if (!m || m.kind !== 'mob' || m.dead || m.state === 'evade' || p.dead || c.claimBudget < 1) return;
-  if (Math.hypot(m.pos.x - p.pos.x, m.pos.z - p.pos.z) > 9 + (m.radius || 0.6) + p.netLag * 8) return;
+  const no = (why) => { (c.refused ||= {})[why] = (c.refused[why] || 0) + 1; };
+  if (!m || m.kind !== 'mob') return no('gone');
+  if (m.dead || m.state === 'evade') return no(m.dead ? 'dead' : 'evading');
+  if (p.dead) return no('you dead');
+  if (c.claimBudget < 1) return no('too often');
+  if (Math.hypot(m.pos.x - p.pos.x, m.pos.z - p.pos.z) > 9 + (m.radius || 0.6) + p.netLag * 8) return no('too far');
+  c.claimed = (c.claimed || 0) + 1;
   c.claimBudget--;
   const cap = 60 + p.level * 30, amount = Math.max(0, Math.min(+cl.a || 0, cap));
   const mv = dec(cl.mv, ents) || {}, o = dec(cl.o, ents) || {};
@@ -212,11 +217,12 @@ function validMove(p, me) {
   if ((me.tp | 0) !== (p.tpSeq | 0)) return true; // (it's ignored until the client catches up with a respawn)
   return d < 25; // a blink, a charge, a lagging client: all well under this
 }
-// NET_JITTER=<ms> (tests): deliver each snapshot up to that much late, in order, like a relayed connection
-const JITTER = +(process.env.NET_JITTER || 0) / 1000;
+// tests: NET_LAG=<ms> delays every message each way (a distant connection); NET_JITTER=<ms> delivers each
+// one up to that much later again, in order (an uneven, relayed one)
+const JITTER = +(process.env.NET_JITTER || 0) / 1000, LAG = +(process.env.NET_LAG || 0) / 1000;
 function sendLater(c, msg) {
-  if (!JITTER) return c.ws.send(msg);
-  const at = Math.max(c.nextAt || 0, performance.now() / 1000 + Math.random() ** 2 * JITTER);
+  if (!JITTER && !LAG) return c.ws.send(msg);
+  const at = Math.max(c.nextAt || 0, performance.now() / 1000 + LAG + Math.random() ** 2 * JITTER);
   c.nextAt = at; setTimeout(() => { if (c.ws.readyState === 1) c.ws.send(msg); }, (at - performance.now() / 1000) * 1000);
 }
 const send = (ws, o) => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); };
@@ -332,7 +338,7 @@ const server = http.createServer((req, res) => {
 // messages are compressed (the browser agrees to it on its own): JSON shrinks to a fraction
 const wss = new WebSocketServer({ server, path: '/net', maxPayload: 64 * 1024, perMessageDeflate: { threshold: 256, zlibDeflateOptions: { level: 3 }, serverNoContextTakeover: false, clientNoContextTakeover: true } });
 wss.on('connection', (ws) => {
-  ws.on('message', (raw) => onMessage(ws, raw));
+  ws.on('message', (raw) => (LAG ? setTimeout(() => onMessage(ws, raw), LAG * 1000) : onMessage(ws, raw)));
   ws.on('close', () => { if (ws.client) leave(ws.client); });
 });
 server.listen(PORT, () => {
