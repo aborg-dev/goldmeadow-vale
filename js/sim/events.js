@@ -17,7 +17,12 @@ export function on(type, fn) {
 /** Listen for every event (tests, logging, network forwarding): fn(type, ...args). */
 export function onAny(fn) { anyHandlers.push(fn); }
 
+let muted = 0;
+/** Run fn without anything it emits going anywhere (a networked client predicting its own player). */
+export function silently(fn) { muted++; try { return fn(); } finally { muted--; } }
+
 export function emit(type, ...args) {
+  if (muted) return;
   const l = handlers.get(type);
   if (l) for (const fn of l) fn(...args);
   for (const fn of anyHandlers) fn(type, ...args);

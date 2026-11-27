@@ -23,8 +23,47 @@ export const SAVE_KEY = 'goldmeadow_save_v1';
 export const DAY_LENGTH = 1200;
 export const G = {
   t: 0, dayTime: 0.33, units: [], mobs: [], npcs: [], bots: [], objects: [], nodes: [], citizens: [], projectiles: [],
+  players: [], // everyone playing: one in single-player; several on a server (G.player is then whoever is being handled)
   player: null, target: null, loot: null,
+  server: false, // true in the multiplayer server (server/server.mjs)
+  // a multiplayer client (js/net/client.js): remote(name, args) sends a player action to the server
+  // instead of doing it here, and while predicting (moving its own player ahead of the server) nothing
+  // that changes anyone else (damage, auras, loot) happens locally
+  remote: null, predicting: false,
 };
+/** On a multiplayer client, true if this action should go to the server instead (and it's been sent). */
+const viaServer = (name, args) => { if (!G.remote || G.predicting) return false; G.remote(name, [...args]); return true; };
+
+// ---------------- several players (multiplayer) ----------------
+// Most of the rules are written for "the player" (G.player): their bag, quests, target, open loot.
+// With several players, the server handles each in turn by making them G.player for a while; a player's
+// own view state (their target, open loot, waypoint...) is kept on them in between.
+const PER_PLAYER = ['target', 'targetUntil', 'loot', 'hovered', 'npcOpen', 'waypoint'];
+const NOBODY = {};
+/** Run fn with p as "the player" (and their own target, open loot...), then put everything back. */
+export function asPlayer(p, fn) {
+  if (!p || G.player === p) return fn();
+  const prev = G.player, held = prev ? (prev._ctx ||= {}) : NOBODY, mine = (p._ctx ||= {});
+  for (const k of PER_PLAYER) { held[k] = G[k]; G[k] = mine[k] ?? null; }
+  G.player = p;
+  try { return fn(); } finally {
+    for (const k of PER_PLAYER) { mine[k] = G[k]; G[k] = held[k] ?? null; }
+    G.player = prev;
+  }
+}
+/** The nearest living player to a point (within maxD), or null. */
+export function nearestPlayer(pos, maxD = Infinity) {
+  let best = null, bd = maxD;
+  for (const p of G.players) { if (p.dead) continue; const d = dist2d(p.pos, pos); if (d < bd) { bd = d; best = p; } }
+  return best;
+}
+/** Distance from a point to the nearest player (dead or alive). */
+export function playerDist(pos) {
+  let bd = Infinity;
+  for (const p of G.players) { const d = dist2d(p.pos, pos); if (d < bd) bd = d; }
+  return bd;
+}
+export const nextUid = () => uid++;
 
 let uid = 1;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -102,16 +141,17 @@ export function hasAura(u, key) { return u.auras.some(a => a[key]); }
 export function slowFactor(u) { let f = 1; for (const a of u.auras) if (a.slow) f = Math.min(f, a.slow); return f; }
 
 export function applyAura(u, a) {
+  if (G.predicting) return;
   const old = u.auras.findIndex(x => x.id === a.id && (!a.src || x.src === a.src));
   if (old >= 0) u.auras.splice(old, 1);
   a.end = G.t + a.dur; if (a.tick) a.nextTick = G.t + a.tick;
   u.auras.push(a);
-  if (u === G.player) recalcStats();
+  if (u.kind === 'player') recalcStats(u);
 }
 export function removeAura(u, pred) {
   const before = u.auras.length;
   u.auras = u.auras.filter(a => !pred(a));
-  if (before !== u.auras.length && u === G.player) recalcStats();
+  if (before !== u.auras.length && u.kind === 'player') recalcStats(u);
 }
 
 export function tickAuras(u) {
@@ -122,16 +162,18 @@ export function tickAuras(u) {
         a.nextTick += a.tick;
         if (a.dmg && !u.dead) dealDamage(a.src, u, a.dmg, { school: a.school || 'physical', noArmor: true, tickName: a.name, dot: true });
         if (a.heal && !u.dead) heal(u, a.heal, a.food);
-        if (a.mana && u === G.player) { u.res = Math.min(u.maxRes, u.res + a.mana); }
+        if (a.mana && u.kind === 'player') { u.res = Math.min(u.maxRes, u.res + a.mana); }
         if (u.dead) break;
       }
     }
-    if (G.t >= a.end) { u.auras.splice(u.auras.indexOf(a), 1); changed = true; if (u === G.player && a.buff) emit('chat', `${a.name} fades from you.`, 'sys'); }
+    if (G.t >= a.end) { u.auras.splice(u.auras.indexOf(a), 1); changed = true; if (u.kind === 'player' && a.buff) asPlayer(u, () => emit('chat', `${a.name} fades from you.`, 'sys')); }
   }
-  if (changed && u === G.player) recalcStats();
+  if (changed && u.kind === 'player') recalcStats(u);
 }
 
 export function heal(u, amt, quiet) {
+  if (G.predicting) return;
+  if (u.kind === 'player' && u !== G.player) return asPlayer(u, () => heal(u, amt, quiet));
   const before = u.hp;
   u.hp = Math.min(u.maxHp, u.hp + amt);
   if (!quiet && u.hp > before) emit('float', u, '+' + Math.round(u.hp - before), 'heal');
@@ -140,7 +182,7 @@ export function heal(u, amt, quiet) {
 // ======================================================================
 // Player
 // ======================================================================
-export function createPlayer(save) {
+export function createPlayer(save, o = {}) {
   const cls = save.cls, C = CLASSES[cls];
   const p = baseUnit({
     kind: 'player', name: save.name, cls, level: save.level || 1, xp: save.xp || 0, money: save.money ?? 0,
@@ -150,8 +192,10 @@ export function createPlayer(save) {
   });
   if (!save.bag) { addItemTo(p, 'bread', 5); if (cls === 'mage') addItemTo(p, 'water', 5); addItemTo(p, 'potion', 1); }
   if (!save.money) p.money = save.money ?? 0;
-  G.player = p;
-  recalcStats();
+  if (o.id) p.id = o.id;
+  if (!o.keep) G.player = p; // a server adds players without making them "the" player
+  G.players.push(p);
+  recalcStats(p);
   initActor(p);
   p.hp = save.hp ?? p.maxHp; p.res = save.res ?? (cls === 'mage' ? p.maxRes : 0);
   const pos = save.pos || START_POS;
@@ -183,7 +227,7 @@ function playerLook(p) {
   return look;
 }
 function gearChanged(p) {
-  recalcStats();
+  recalcStats(p);
   p.look = playerLook(p);
   emit('look', p);
 }
@@ -197,8 +241,8 @@ function itemTint(id, fallback) {
   return map[id] ?? fallback;
 }
 
-export function recalcStats() {
-  const p = G.player, C = CLASSES[p.cls], L = p.level;
+export function recalcStats(p = G.player) {
+  const C = CLASSES[p.cls], L = p.level;
   const s = { str: C.base.str + C.per.str * (L - 1), sta: C.base.sta + C.per.sta * (L - 1), int: C.base.int + C.per.int * (L - 1), armor: 0 };
   for (const slot of SLOTS) {
     const it = ITEMS[p.equip[slot]]; if (!it) continue;
@@ -248,7 +292,7 @@ export function setTarget(u) {
   if (u) G.targetUntil = G.t + 6; // the target frame holds a while, then clears (see updatePlayer)
   if (G.target === u) return;
   G.target = u;
-  if (!u || u.kind !== 'mob' || u.dead) G.player.autoAttack = false;
+  if ((!u || u.kind !== 'mob' || u.dead) && G.player) G.player.autoAttack = false;
   emit('refresh', 'target');
 }
 
@@ -261,6 +305,7 @@ export function startAutoAttack() {
 
 // ---------------- ability usage ----------------
 export function useAbility(id) {
+  if (viaServer('useAbility', arguments)) return;
   const p = G.player;
   if (!p || p.dead) return;
   const ab = ABILITIES[id];
@@ -394,6 +439,7 @@ function meleeAbility(p, t, dmg, name) {
 }
 
 function finishCast() {
+  if (G.predicting) return; // (the server finishes it)
   const p = G.player, c = p.cast; p.cast = null; emit('castbar', null);
   if (c.id === '_collect') { collectObject(c.obj); return; }
   if (c.id === '_gather') { finishGather(c.node); return; }
@@ -406,6 +452,7 @@ function finishCast() {
 }
 
 export function interruptCast(reason) {
+  if (viaServer('interruptCast', arguments)) return;
   const p = G.player;
   if (!p.cast) return;
   p.cast = null; p.craftLeft = 0; emit('castbar', null, reason || 'Interrupted');
@@ -420,7 +467,11 @@ function armorReduction(t, attackerLevel) {
 }
 
 export function dealDamage(src, tgt, amount, o = {}) {
-  if (!tgt || tgt.dead) return 0;
+  if (!tgt || tgt.dead || G.predicting) return 0;
+  // whoever's hurt (or doing the hurting) sees the numbers and messages
+  if (tgt.kind === 'player' && tgt !== G.player) return asPlayer(tgt, () => dealDamage(src, tgt, amount, o));
+  if (src && src.kind === 'player' && src !== G.player && tgt.kind !== 'player') return asPlayer(src, () => dealDamage(src, tgt, amount, o));
+  if (src && src.kind === 'player' && tgt.kind === 'mob') (tgt.hitBy ||= new Set()).add(src);
   if (tgt.def && tgt.def.dummy) {
     // training dummies soak everything, wobble, and count strikes for quests
     const amt = Math.max(1, Math.round(amount));
@@ -476,23 +527,27 @@ function killUnit(u, killer) {
   }
   u.hp = 0; u.dead = true; u.cast = null;
   emit('death', u, killer);
-  if (u.kind === 'player') return playerDied();
+  if (u.kind === 'player') return asPlayer(u, playerDied);
   if (u.kind === 'bot') return botDied(u, killer);
   u.auras = [];
   u.state = 'dead';
   u.respawnAt = G.t + (u.def.respawn || rand(35, 50));
   u.corpseUntil = Math.min(u.respawnAt - 1, G.t + 50);
-  const p = G.player;
-  if (G.target === u) p.autoAttack = false;
   for (const o of G.mobs) if (o.target === u && o.state === 'combat' && o !== u) o.target = null;
   if (u.tapper && u.tapper.kind === 'bot') botKill(u.tapper, u);
-  if (u.tapper === p) {
+  u.loot = null;
+  // every player who fought it (in co-op, the whole group) gets the kill: experience, quest credit and their own loot
+  const credit = new Set();
+  if (u.tapper && u.tapper.kind === 'player') credit.add(u.tapper);
+  if (u.tapper && u.tapper.kind === 'player' || G.players.length > 1) for (const p of u.hitBy || []) if (G.players.includes(p)) credit.add(p);
+  for (const p of credit) asPlayer(p, () => {
     emit('chat', `${u.name} dies.`, 'cmb-out');
     giveXP(mobXP(u), u);
     questKill(u.type);
-    u.loot = rollLoot(u);
-    if (!u.loot.money && !u.loot.items.length) u.loot = null;
-  } else u.loot = null;
+    const l = rollLoot(u);
+    u.loot = l.money || l.items.length ? l : null;
+  });
+  u.hitBy = null;
 }
 
 export function mobXP(u) {
@@ -522,7 +577,7 @@ function levelUp() {
   const p = G.player;
   const old = { ...p.stats, maxHp: p.maxHp, maxRes: p.maxRes };
   p.level++;
-  recalcStats();
+  recalcStats(p);
   p.hp = p.maxHp; if (p.cls === 'mage') p.res = p.maxRes;
   emit('chat', `Congratulations, you have reached level ${p.level}!`, 'level');
   emit('chat', `You gain ${p.maxHp - old.maxHp} health, ${p.stats.str - old.str} Strength, ${p.stats.sta - old.sta} Stamina, ${p.stats.int - old.int} Intellect.`, 'level');
@@ -534,7 +589,7 @@ function levelUp() {
 
 function playerDied() {
   const p = G.player;
-  p.autoAttack = false; p.auras = []; recalcStats();
+  p.autoAttack = false; p.auras = []; recalcStats(p);
   for (const m of G.mobs) if (m.state === 'combat' && m.target === p) startEvade(m);
   emit('chat', 'You have died.', 'sys');
   onPlayerDeath();
@@ -542,11 +597,12 @@ function playerDied() {
 }
 
 export function releaseSpirit() {
+  if (viaServer('releaseSpirit', arguments)) return;
   const p = G.player;
   p.dead = false;
   p.hp = Math.floor(p.maxHp * 0.5); p.res = p.cls === 'mage' ? Math.floor(p.maxRes * 0.5) : 0;
   p.pos.set(GRAVEYARD[0], heightAt(GRAVEYARD[0], GRAVEYARD[1]), GRAVEYARD[1]);
-  p.vy = 0; p.yaw = Math.PI; p.cast = null; p.charging = null;
+  p.vy = 0; p.yaw = Math.PI; p.cast = null; p.charging = null; p.tpSeq = (p.tpSeq || 0) + 1; // (a remote player's client snaps to it)
   emit('deathScreen', false);
   setTarget(null);
   pillarEffect(p.pos, 0xaaddff);
@@ -597,6 +653,7 @@ function spawnMob(sp) {
   m.level = randi(def.lv[0], def.lv[1]);
   mobStats(m);
   m.pos.set(x, heightAt(x, z), z); m.yaw = rand(0, Math.PI * 2);
+  personalLoot(m);
   G.mobs.push(m); addUnit(m);
   return m;
 }
@@ -605,6 +662,21 @@ function spawnMob(sp) {
  * A mob for a world event (sim/worldevents.js): never respawns, and is cleared away once its corpse
  * fades. o: { level, hpMul, spread }.
  */
+/**
+ * A corpse's loot is each player's own: m.loot is the current player's (m.loots holds everyone's, by
+ * player id). Setting it with no current player (a server tidying up) clears everyone's.
+ */
+export function personalLoot(m) {
+  Object.defineProperty(m, 'loot', {
+    enumerable: false, configurable: true,
+    get() { return (this.loots && G.player && this.loots[G.player.id]) || null; },
+    set(v) {
+      if (!G.player) { if (v == null) this.loots = null; return; }
+      if (v == null) { if (this.loots) { delete this.loots[G.player.id]; if (!Object.keys(this.loots).length) this.loots = null; } return; }
+      (this.loots ||= {})[G.player.id] = v;
+    },
+  });
+}
 export function spawnEventMob(type, x, z, o = {}) {
   const m = spawnMob({ type, c: [x, z], r: o.spread ?? 0, n: 1 });
   m.temp = true;
@@ -621,16 +693,17 @@ function respawnMob(m) {
   if (G.target === m) setTarget(null);
 }
 
-export function aggroRange(m, lvl = G.player.level) {
+export function aggroRange(m, lvl = G.player ? G.player.level : 1) {
   const diff = m.level - lvl;
   return Math.max(5, Math.min(22, (11 + diff * 1.6) * (m.def.aggro ?? 1)));
 }
 
 export function engage(m, src) {
+  if (G.predicting) return;
   if (!m || m.dead || m.kind !== 'mob' || m.def.dummy) return;
   if (m.state === 'combat' || m.state === 'evade') return;
   const p = src && (src.kind === 'player' || src.kind === 'bot') ? src : G.player;
-  if (p.dead) return;
+  if (!p || p.dead) return;
   emit('aggro', m);
   m.state = 'combat'; m.target = p; m.nextSwing = G.t + 0.6; m.specialAt = G.t + rand(4, 8); m.combatStart = G.t;
   m.wanderTo = null;
@@ -651,7 +724,6 @@ export function startEvade(m) {
 }
 
 function updateMob(m, dt) {
-  const p = G.player;
   if (m.state === 'dead') {
     if (G.t > m.corpseUntil && !m.hidden) { m.hidden = true; if (G.target === m) setTarget(null); }
     if (m.temp) { if (m.hidden) m.gone = true; return; }
@@ -668,7 +740,6 @@ function updateMob(m, dt) {
   const stunned = hasAura(m, 'stun'), rooted = stunned || hasAura(m, 'root');
   const slow = slowFactor(m);
   let moveSpeed = 0;
-  const dp = dist2d(m.pos, p.pos);
 
   if (m.state === 'idle' && m.march) {
     moveSpeed = m.march(m, dt) || 0; // a world event steers it (marching on a farm, chasing a wagon...)
@@ -678,7 +749,8 @@ function updateMob(m, dt) {
       m.nextBotScan = G.t + 0.4;
       for (const b of G.bots) if (!b.dead && dist2d(b.pos, m.pos) < aggroRange(m, b.level)) { botAggro = b; break; }
     }
-    if (!p.dead && dp < aggroRange(m) && Math.abs(p.pos.y - m.pos.y) < 8) { engage(m, p); }
+    const p = G.players.find(p => !p.dead && dist2d(m.pos, p.pos) < aggroRange(m, p.level) && Math.abs(p.pos.y - m.pos.y) < 8);
+    if (p) { engage(m, p); }
     else if (botAggro) engage(m, botAggro);
     else if (m.wanderTo) {
       const dx = m.wanderTo.x - m.pos.x, dz = m.wanderTo.z - m.pos.z, d = Math.hypot(dx, dz);
@@ -750,6 +822,7 @@ function rollLoot(m) {
 }
 
 export function openLoot(m) {
+  if (viaServer('openLoot', arguments)) return;
   const p = G.player;
   if (!m.loot) return;
   if (dist2d(p.pos, m.pos) > 6) return err('You are too far away');
@@ -763,6 +836,7 @@ export function openLoot(m) {
   emit('lootWindow', m);
 }
 export function takeLoot(i) {
+  if (viaServer('takeLoot', arguments)) return;
   const m = G.loot; if (!m || !m.loot) return;
   const e = m.loot.items[i]; if (!e) return;
   if (!addItem(e.id, e.count)) return err('Inventory is full');
@@ -818,6 +892,7 @@ export function canEquip(id) {
 }
 
 export function useBagItem(i) {
+  if (viaServer('useBagItem', arguments)) return;
   const p = G.player, s = p.bag[i];
   if (!s || p.dead) return;
   const it = ITEMS[s.id];
@@ -854,6 +929,7 @@ export function useBagItem(i) {
 }
 
 export function unequip(slot) {
+  if (viaServer('unequip', arguments)) return;
   const p = G.player, id = p.equip[slot];
   if (!id) return;
   if (!addItemTo(p, id, 1)) return err('Inventory is full');
@@ -862,6 +938,7 @@ export function unequip(slot) {
 }
 
 export function buyItem(id) {
+  if (viaServer('buyItem', arguments)) return;
   const p = G.player, it = ITEMS[id];
   if (p.money < it.buy) return err("You don't have enough money");
   if (!addItemTo(p, id, 1)) return err('Inventory is full');
@@ -870,6 +947,7 @@ export function buyItem(id) {
   emit('refresh', 'all');
 }
 export function sellItem(i) {
+  if (viaServer('sellItem', arguments)) return;
   const p = G.player, s = p.bag[i];
   if (!s) return;
   const it = ITEMS[s.id];
@@ -879,13 +957,14 @@ export function sellItem(i) {
   emit('refresh', 'all');
 }
 export function sellJunk() {
+  if (viaServer('sellJunk', arguments)) return;
   const p = G.player;
   let total = 0;
   p.bag.forEach((s, i) => { if (s && ITEMS[s.id].q === 'junk') { total += ITEMS[s.id].sell * s.count; p.bag[i] = null; } });
   if (total) { p.money += total; emit('sound', 'coin'); emit('chat', `Sold junk for ${moneyText(total)}.`, 'loot'); }
   emit('refresh', 'all');
 }
-export function destroyItem(i) { G.player.bag[i] = null; emit('refresh', 'all'); }
+export function destroyItem(i) { if (viaServer('destroyItem', arguments)) return; G.player.bag[i] = null; emit('refresh', 'all'); }
 
 // ======================================================================
 // Quests
@@ -907,6 +986,7 @@ export function objProgress(qid, i) {
   return o.type === 'collect' ? Math.min(o.count, bagCount(o.item)) : Math.min(o.count, st.prog[i]);
 }
 export function acceptQuest(qid) {
+  if (viaServer('acceptQuest', arguments)) return;
   const p = G.player, q = QUESTS[qid];
   if (questStatus(qid) !== 'available') return;
   p.quests[qid] = { prog: q.obj.map(() => 0) };
@@ -915,12 +995,14 @@ export function acceptQuest(qid) {
   emit('refresh', 'all'); updateMarkers(); saveGame();
 }
 export function abandonQuest(qid) {
+  if (viaServer('abandonQuest', arguments)) return;
   const p = G.player;
   delete p.quests[qid];
   emit('chat', `${QUESTS[qid].name} abandoned.`, 'quest');
   emit('refresh', 'all'); updateMarkers(); saveGame();
 }
 export function turnInQuest(qid, choice) {
+  if (viaServer('turnInQuest', arguments)) return;
   const p = G.player, q = QUESTS[qid];
   if (questStatus(qid) !== 'complete') return;
   const rewards = q.rewards ? q.rewards[p.cls] : null;
@@ -1035,9 +1117,8 @@ export function updateMarkers() {
 }
 
 function updateNPC(n, dt) {
-  const p = G.player;
-  const d = dist2d(n.pos, p.pos);
-  const target = d < 8 ? Math.atan2(p.pos.x - n.pos.x, p.pos.z - n.pos.z) : n.baseYaw;
+  const p = nearestPlayer(n.pos, 8);
+  const target = p ? Math.atan2(p.pos.x - n.pos.x, p.pos.z - n.pos.z) : n.baseYaw;
   n.yaw = turnTo(n.yaw, target, dt * 4);
 }
 
@@ -1055,6 +1136,7 @@ export function objectUsable(o) {
   return o.active && G.player.quests[o.def.quest] && !questComplete(o.def.quest);
 }
 export function startCollect(o) {
+  if (viaServer('startCollect', arguments)) return;
   if (o.kind === 'node') return startGather(o);
   const p = G.player;
   if (!objectUsable(o)) return;
@@ -1093,7 +1175,7 @@ function updateProjectiles(dt) {
     if (d < 0.6 || pr.tgt.dead && d < 1.5) {
       G.projectiles.splice(i, 1);
       emit('impact', pr);
-      if (!pr.tgt.dead || pr.tgt === G.player) pr.onHit();
+      if (!pr.tgt.dead || pr.tgt.kind === 'player') pr.onHit();
       continue;
     }
     pr.pos.add(_tp.sub(pr.pos).normalize().multiplyScalar(Math.min(d, PROJ_SPEED * dt)));
@@ -1120,6 +1202,10 @@ export function updatePlayer(dt, input) {
 
   const prev = p.pos.clone();
   let speed = 0;
+  // a networked player's own browser moves them (sim/net: it predicts its movement); take its word
+  // for where they are, unless the server has just moved them somewhere (a respawn) it hasn't caught up with
+  const me = p.remote && input.me;
+  if (me && (me.tp | 0) === (p.tpSeq | 0) && !p.knock) { p.pos.set(me.x, me.y, me.z); prev.copy(p.pos); }
   // ---- actions: where you aim is where they go (sim/combat.js)
   const camYaw = input.aimYaw ?? input.camYaw ?? p.yaw;
   const aim = { yaw: camYaw, pitch: input.aimPitch || 0, point: input.aimPoint || null };
@@ -1136,7 +1222,14 @@ export function updatePlayer(dt, input) {
   const mult = updateActor(p, dt);
   applyKnock(p, dt);
   const acting = !!p.act && p.act.kind !== 'dodge' || p.blocking;
-  {
+  if (p.remote) {
+    if (me) { p.yaw = me.yaw; p.onGround = !!me.g; p.swimming = !!me.sw; speed = me.sp || 0; p.moving = !!me.mv; p.sprinting = !!me.spr && !acting && p.stam > 1; }
+    if (p.sprinting) { p.stam = Math.max(0, p.stam - 9 * dt); p.lastStam = G.t; }
+    if (p.moving) {
+      if (p.cast && p.cast.id !== '_bolt') interruptCast();
+      if (p.auras.some(a => a.food || a.drink)) removeAura(p, a => a.food || a.drink);
+    }
+  } else {
     const rooted = hasAura(p, 'root') || hasAura(p, 'stun') || staggered(p);
     // face the crosshair while attacking, blocking or casting; otherwise the way you're walking
     if (acting) p.yaw = turnTo(p.yaw, camYaw, dt * 18);
@@ -1156,6 +1249,7 @@ export function updatePlayer(dt, input) {
     }
     collide(p.pos, p.radius);
   }
+  if (!p.remote) {
   p.moving = dist2d(prev, p.pos) > 0.001;
   if (p.moving) {
     if (p.cast && p.cast.id !== '_bolt') interruptCast();
@@ -1175,6 +1269,7 @@ export function updatePlayer(dt, input) {
     if (p.pos.y <= ground) { p.pos.y = ground; p.vy = 0; p.onGround = true; }
     else if (p.onGround && p.pos.y - ground < 0.7 && p.vy <= 0) { p.pos.y = ground; p.vy = 0; }
     else p.onGround = false;
+  }
   }
 
   // casting (gathering, crafting; the bolt's cast bar is the action's)
@@ -1201,13 +1296,19 @@ export function updateGame(dt, input) {
   G.t += dt;
   G.dayTime = (G.dayTime + dt / DAY_LENGTH) % 1;
   runTimers();
-  updatePlayer(dt, input);
-  exploreTick -= dt; if (exploreTick <= 0) { exploreTick = 0.4; checkExplore(); }
+  if (G.player && !G.players.includes(G.player)) G.players.push(G.player);
+  exploreTick -= dt; const explore = exploreTick <= 0; if (explore) exploreTick = 0.4;
+  for (const p of G.players) asPlayer(p, () => {
+    updatePlayer(dt, p.input || input);
+    if (explore) checkExplore();
+    if (G.loot && (dist2d(G.loot.pos, p.pos) > 7 || !G.loot.loot)) { G.loot = null; emit('lootWindow', null); }
+    if (G.target && G.target.kind === 'mob' && G.target.dead && G.target.hidden) setTarget(null);
+  });
   updateCity(dt);
   updateNodes();
   for (const m of G.mobs) {
     // cull far idle mobs from heavy updates
-    if (m.state === 'idle' && !m.march && dist2d(m.pos, G.player.pos) > 120) { if (G.t >= (m.farTick || 0)) m.farTick = G.t + 1; else continue; }
+    if (m.state === 'idle' && !m.march && playerDist(m.pos) > 120) { if (G.t >= (m.farTick || 0)) m.farTick = G.t + 1; else continue; }
     updateMob(m, dt);
   }
   if (G.mobs.some(m => m.gone)) for (let i = G.mobs.length - 1; i >= 0; i--) if (G.mobs[i].gone) removeUnit(G.mobs.splice(i, 1)[0]);
@@ -1218,8 +1319,6 @@ export function updateGame(dt, input) {
   updateShots(dt);
   runCombatTimers(); runAITimers();
   updateObjects();
-  if (G.target && G.target.kind === 'mob' && G.target.dead && G.target.hidden) setTarget(null);
-  if (G.loot && (dist2d(G.loot.pos, G.player.pos) > 7 || !G.loot.loot)) { G.loot = null; emit('lootWindow', null); }
 }
 
 export function spawnWorldUnits() {
@@ -1250,7 +1349,7 @@ export function cycleTarget() {
 const storage = { get: (k) => globalThis.localStorage?.getItem(k), set: (k, v) => globalThis.localStorage?.setItem(k, v), del: (k) => globalThis.localStorage?.removeItem(k) };
 export function setStorage(s) { Object.assign(storage, s); }
 export function saveGame() {
-  const p = G.player; if (!p) return;
+  const p = G.player; if (!p || G.server) return; // (on a server, each player's browser keeps their save)
   const data = {
     name: p.name, cls: p.cls, level: p.level, xp: p.xp, money: p.money, hp: Math.max(1, Math.round(p.hp)), res: Math.round(p.res),
     bag: p.bag, equip: p.equip, quests: p.quests, done: p.done, title: p.title || null, prof: p.prof || {},

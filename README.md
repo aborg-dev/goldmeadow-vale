@@ -1,6 +1,6 @@
 # Goldmeadow Vale
 
-A small single-player browser RPG in the style of classic MMO starter zones. You get one
+A small browser RPG in the style of classic MMO starter zones, single-player or co-op with friends ([Multiplayer](#multiplayer)). You get one
 zone with a walled capital city, two classes, 24 quests, levels 1–10, and two elite bosses.
 
 The vale is 1,400 by 900 yards: about three minutes' run from east to west. Ashford and the starter lands lie in the
@@ -32,6 +32,38 @@ device, a plain `http://<ip>` address gives you keyboard and mouse but no gamepa
 Three.js comes in the repo under `vendor/three/` (only the files the game uses), so nothing needs to be installed.
 To upgrade it, run `npm install three@<version>` and then `npm run vendor`.
 Progress saves automatically to `localStorage`.
+
+## Multiplayer
+
+Up to eight friends can play in one shared world. One of you runs the server (it needs Node 18 or newer):
+
+```sh
+npm install        # once
+npm run server     # port 8080; or: npm run server -- 9000
+```
+
+Everyone opens `http://<that machine's address>:8080/` (the server prints it). The start screen then offers
+**Play online**; with it ticked, *Enter World* and *Continue* join the server's world instead of starting your own.
+Your character is the one saved in your browser, and it keeps saving there, so you can take it between
+single-player and any server.
+
+In the shared world:
+
+- **You fight together.** Everyone who hits a creature gets the kill: the experience, the quest credit,
+  and their own loot from the corpse. World events reward each player for their own part.
+- **Each player has their own quests, bags and loot windows.** Gathering nodes and quest objects are shared.
+- **Chat** (Enter) goes to everyone nearby, `/g` to everyone. Other players have green nameplates and show
+  as green dots on the minimap.
+
+The server runs the world itself (the same simulation as single-player) at 30 steps a second, and sends each
+player what changed near them 15 times a second, about 10–20 KB/s per player. Your browser moves your character
+immediately and draws everyone else a tenth of a second in the past, smoothly. Hits on you are settled after a
+delay equal to your lag, so a block or roll you make when you *see* the blow counts. The game files are served by
+the same server, so friends need nothing else. GitHub Pages can only host the single-player game, because it
+serves static files only.
+
+To try it alone: `npm run server`, then open two browser windows (one in a private window, so they keep separate
+saves). `node tools/net-test.mjs ws://localhost:8080/net Name warrior 60` joins a headless simulated player.
 
 ## Deploy to GitHub Pages
 
@@ -231,8 +263,9 @@ When a window is open, the D-pad moves a highlight and A selects (for bag and ge
 The code is split in two. `js/sim/` is the game itself: the rules, the world's shape, and everything
 that moves and thinks. It never touches the renderer, the page or audio. It reports what happens
 through events (`js/sim/events.js`), and the browser side draws, plays and shows them. The same
-simulation runs in Node with no browser (`npm run sim-check`), which is the groundwork for a
-multiplayer server.
+simulation runs in Node with no browser (`npm run sim-check`), and as the multiplayer server
+(`npm run server`), which runs it for several players at once: a player's own state (their target, open loot,
+messages) is set aside while the server handles the others (`asPlayer` in `game.js`).
 
 The simulation (`js/sim/`):
 
@@ -248,6 +281,9 @@ The simulation (`js/sim/`):
 - `worldevents.js` runs the world events: their timers, phases, foes, bots joining in, and rewards.
 - `city.js` holds Valcrest's population (citizens, guards, kids, bard), their homes and daily round, and routing along the streets.
 - `events.js` is how the simulation reports what happens.
+
+Multiplayer: `server/server.mjs` runs the shared world and serves the game; `js/net/wire.js` is what goes over the
+connection; `js/net/client.js` is the browser's side (playing the server's snapshots, smoothing, predicting your own player).
 
 Tools: `tools/sim-check.mjs` plays ten simulated minutes headless; `tools/balance.mjs` measures fights; both play
 through `tools/autoplay.mjs`, a simulated player that uses the same inputs as the keyboard and mouse.

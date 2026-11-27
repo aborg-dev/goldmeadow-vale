@@ -9,11 +9,13 @@
     "voices": "node tools/voice-lines.mjs | tools/.tts/qwen-venv/bin/python tools/gen-voices-qwen.py",
     "voices:kokoro": "node tools/voice-lines.mjs | uv run tools/gen-voices.py",
     "voices:setup": "sh tools/setup-qwen.sh",
-    "sim-check": "node tools/sim-check.mjs"
+    "sim-check": "node tools/sim-check.mjs",
+    "server": "node server/server.mjs"
   },
   "keywords": [],
   "type": "module",
   "dependencies": {
-    "three": "^0.170.0"
+    "three": "^0.170.0",
+    "ws": "^8.18.0"
   }
 }

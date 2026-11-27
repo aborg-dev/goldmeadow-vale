@@ -8,7 +8,7 @@
 // with how many are taking part (the player and the simulated players), the bots come and help, and
 // everyone who took part is rewarded by how much they did. Like the rest of js/sim/ it only talks to
 // the outside world through emit(); G.worldEvents holds the state the UI reads.
-import { G, spawnEventMob, engage, strike, giveXP, dist2d, turnTo, addUnit, removeUnit, baseUnit } from './game.js';
+import { G, spawnEventMob, engage, strike, giveXP, dist2d, turnTo, addUnit, removeUnit, baseUnit, asPlayer, playerDist } from './game.js';
 import { callBot, general } from './bots.js';
 import { emit, on } from './events.js';
 import { heightAt, isWater } from './terrain.js';
@@ -22,16 +22,14 @@ const SECS = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart
 /** Everyone taking part: the player and bots near the event, alive. */
 function participants(ev) {
   const c = ev.focus(), r = ev.def.r + 15, out = [];
-  const p = G.player;
-  if (!p.dead && dist2d(p.pos, c) < r) out.push(p);
+  for (const p of G.players) if (!p.dead && dist2d(p.pos, c) < r) out.push(p);
   for (const b of G.bots) if (!b.dead && !b.hidden && dist2d(b.pos, c) < r) out.push(b);
   return out;
 }
 const scale = (ev) => Math.max(1, Math.min(6, participants(ev).length));
 const nearestFoe = (m, r) => {
   let best = null, bd = r;
-  const p = G.player;
-  if (!p.dead && Math.abs(p.pos.y - m.pos.y) < 8) { const d = dist2d(p.pos, m.pos); if (d < bd) { bd = d; best = p; } }
+  for (const p of G.players) if (!p.dead && Math.abs(p.pos.y - m.pos.y) < 8) { const d = dist2d(p.pos, m.pos); if (d < bd) { bd = d; best = p; } }
   for (const b of G.bots) if (!b.dead && !b.hidden) { const d = dist2d(b.pos, m.pos); if (d < bd) { bd = d; best = b; } }
   return best;
 };
@@ -71,7 +69,7 @@ function npcSay(id, text) {
   if (n) { emit('bubble', n, text); emit('chat', `[${n.name}] says: ${text}`, 'say'); }
 }
 function unitSay(u, text) { emit('bubble', u, text); emit('chat', `[${u.name}] says: ${text}`, 'say'); }
-const near = (c, r) => dist2d(G.player.pos, c) < r;
+const near = (c, r) => playerDist(c) < r; // anyone playing
 /** Points along a polyline, by distance. */
 function along(route, d) {
   for (let i = 0; i < route.length - 1; i++) {
@@ -320,8 +318,16 @@ function finish(ev, ok) {
   const def = ev.def;
   ev.state = 'idle'; ev.nextAt = G.t + rand(...def.cooldown); ev.result = { ok, at: G.t };
   (ok ? def.won : def.lost)?.call(def, ev);
-  // rewards, by contribution: gold for a big part, silver for some, bronze for being there
-  const p = G.player, mine = ev.contrib.get(p) || 0, top = Math.max(1, ...ev.contrib.values()), there = ev.presence.get(p) || 0;
+  // rewards, by contribution: gold for a big part, silver for some, bronze for being there (each player their own)
+  for (const p of G.players) asPlayer(p, () => reward(ev, p, ok));
+  // bots celebrate, and go back to their business
+  for (const b of G.bots) if (b.event && b.event.ev === ev && Math.random() < 0.4) general(b, pick(ok ? ['gg', 'nice!', 'ty all', 'ez', 'gj everyone'] : ['rip', 'wp anyway', 'so close', 'next time']));
+  // what's left of its foes slips away
+  for (const m of ev.mobs) if (!m.dead) { m.hidden = true; m.dead = true; m.state = 'dead'; m.gone = true; m.loot = null; }
+  def.end?.call(def, ev);
+}
+function reward(ev, p, ok) {
+  const def = ev.def, mine = ev.contrib.get(p) || 0, top = Math.max(1, ...ev.contrib.values()), there = ev.presence.get(p) || 0;
   const tier = mine >= top * 0.3 && mine > 0 ? 'gold' : mine > 0 ? 'silver' : there >= 20 ? 'bronze' : null;
   if (tier) {
     const mult = { gold: 1, silver: 0.65, bronze: 0.35 }[tier] * (ok ? 1 : 0.25);
@@ -332,13 +338,17 @@ function finish(ev, ok) {
     if (xp) giveXP(xp);
     p.money += money; emit('refresh', 'all');
     emit('sound', ok ? 'questDone' : 'questObj');
-    ev.result.tier = tier;
-  } else if (near(ev.focus(), 320)) emit('chat', `[Event] ${def.name} ${ok ? 'was completed' : 'failed'}.`, 'quest');
-  // bots celebrate, and go back to their business
-  for (const b of G.bots) if (b.event && b.event.ev === ev && Math.random() < 0.4) general(b, pick(ok ? ['gg', 'nice!', 'ty all', 'ez', 'gj everyone'] : ['rip', 'wp anyway', 'so close', 'next time']));
-  // what's left of its foes slips away
-  for (const m of ev.mobs) if (!m.dead) { m.hidden = true; m.dead = true; m.state = 'dead'; m.gone = true; m.loot = null; }
-  def.end?.call(def, ev);
+    (ev.result.tiers ||= {})[p.id] = tier;
+  } else if (dist2d(p.pos, ev.focus()) < 320) emit('chat', `[Event] ${def.name} ${ok ? 'was completed' : 'failed'}.`, 'quest');
+}
+
+/** A multiplayer client: the server's events, as the server last described them (server/server.mjs). */
+export function setRemoteEvents(list) {
+  EVENTS.length = 0;
+  for (const e of list) {
+    const def = EVENT_DEFS.find(d => d.id === e.id); if (!def) continue;
+    EVENTS.push({ remote: true, def, id: e.id, state: e.state, st: e.st, focus: () => ({ x: e.x, z: e.z }), result: e.st && e.st.done ? { ok: e.st.ok, at: G.t } : null, mobs: [] });
+  }
 }
 
 /** Start an event now (tests, debugging). */
@@ -360,10 +370,11 @@ export function eventNear(x, z) {
 }
 /** What the event tracker shows. */
 export function eventStatus(ev) {
+  if (ev.remote) { const st = ev.st; return st && { ...st, tier: st.tiers && G.player ? st.tiers[G.player.id] : st.tier }; } // (a multiplayer client's copy)
   const def = ev.def;
   if (ev.state === 'warmup') return { name: def.name, text: `Starts in ${SECS(Math.max(0, ev.startAt - G.t))}`, frac: 0, place: def.place, warm: true };
   if (ev.state === 'active') { const o = def.objective.call(def, ev); return { name: def.name, ...o, time: def.limit - (G.t - ev.t0), place: def.place }; }
-  if (ev.result) return { name: def.name, text: ev.result.ok ? 'Complete!' : 'Failed', frac: ev.result.ok ? 1 : 0, done: true, ok: ev.result.ok, tier: ev.result.tier };
+  if (ev.result) return { name: def.name, text: ev.result.ok ? 'Complete!' : 'Failed', frac: ev.result.ok ? 1 : 0, done: true, ok: ev.result.ok, tier: ev.result.tiers && G.player ? ev.result.tiers[G.player.id] : ev.result.tier };
   return null;
 }
 

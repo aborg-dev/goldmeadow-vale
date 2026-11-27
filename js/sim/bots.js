@@ -4,7 +4,7 @@ import { initActor, updateActor, applyKnock, pressLight, releaseLight, pressHeav
 import { SPAWNS, NPCS, XP_TABLE, MAX_LEVEL, GRAVEYARD, MOBS } from './data.js';
 import { heightAt, collide, isWater, WATER_Y } from './terrain.js';
 import {
-  G, addUnit, removeUnit, dealDamage, projectile, dist2d, turnTo, pillarEffect, tickAuras, startEvade, strike, after,
+  G, addUnit, removeUnit, dealDamage, projectile, dist2d, turnTo, pillarEffect, tickAuras, startEvade, strike, after, nearestPlayer, playerDist,
 } from './game.js';
 import { emit } from './events.js';
 import { cityRoute, insideCity } from './city.js';
@@ -60,7 +60,7 @@ function draw(list) {
 const DEATH_LINES = ['that geomancer crit me for half my health wtf', 'died to a boar. a BOAR.', 'shorecrawlers 2, me 0', 'note to self: dont pull 3 at once', 'respawn timers on these wolves are crazy', 'who put a Redmask behind that tent'];
 const later = (sec, fn) => after(sec, fn);
 
-function near(b, r = 45) { return dist2d(b.pos, G.player.pos) < r; }
+function near(b, r = 45) { return playerDist(b.pos) < r; } // near anyone playing
 export function general(b, msg) { emit('chat', `[1. General] [${b.name}]: ${msg}`, 'general'); }
 export function say(b, msg) { if (b.dead || !near(b)) return; emit('chat', `[${b.name}] says: ${msg}`, 'say'); emit('bubble', b, msg); }
 export function emote(b, msg) { if (b.dead || !near(b)) return; emit('chat', `${b.name} ${msg}`, 'emote'); }
@@ -202,7 +202,7 @@ function attackerOf(b) { return G.mobs.find(m => !m.dead && m.state === 'combat'
 function startFight(b, m) {
   b.state = 'fight'; b.target = m; b.cast = null;
   // when rescuing the real player, the kill (and loot) stays theirs
-  if (b.helping === m && !m.tapper) { m.tapper = G.player; m.tapped = true; }
+  if (b.helping === m && !m.tapper && b.helpFor) { m.tapper = b.helpFor; m.tapped = true; }
   if (b.nextAttack < G.t) b.nextAttack = G.t + 0.3;
 }
 
@@ -280,13 +280,13 @@ function react(b) {
 }
 
 function findPrey(b) {
-  const p = G.player, cands = [];
+  const cands = [];
   for (const m of G.mobs) {
     if (m.dead || m.state !== 'idle' || m.tapper || m.def.boss) continue;
     if (m.level > b.level + 1 || m.level < b.level - 3) continue;
     const d = dist2d(m.pos, b.pos);
     if (d > 45) continue;
-    if (m === G.target || dist2d(m.pos, p.pos) < 14) continue; // leave the real player's mobs alone
+    if (G.players.some(p => p._ctx?.target === m || p === G.player && G.target === m) || playerDist(m.pos) < 14) continue; // leave the real players' mobs alone
     cands.push([d, m]);
   }
   cands.sort((a, c) => a[0] - c[0]);
@@ -343,10 +343,10 @@ function revive(b) {
 
 // ---------------- per-bot update ----------------
 function updateBot(b, dt) {
-  const p = G.player;
+  const p = nearestPlayer(b.pos) || G.players[0];
   b.speed = 0;
   if (b.dead) {
-    if (G.t > b.hideAt && !b.hidden) { b.hidden = true; if (G.target === b) G.target = null; }
+    if (G.t > b.hideAt && !b.hidden) b.hidden = true;
     if (G.t > b.reviveAt) revive(b);
     return;
   }
@@ -359,12 +359,12 @@ function updateBot(b, dt) {
     if (att) startFight(b, att);
   }
   // lend a hand to the real player when they're in trouble
-  if (b.state !== 'fight' && G.t > b.helpCd && near(b, 35) && !p.dead && p.inCombat) {
+  if (p && b.state !== 'fight' && G.t > b.helpCd && near(b, 35) && !p.dead && p.inCombat) {
     b.helpCd = G.t + 2;
     if (p.hp < p.maxHp * 0.4 && Math.random() < 0.4) {
       const att = G.mobs.find(m => !m.dead && m.state === 'combat' && m.target === p);
       if (att && att.level <= b.level + 3) {
-        b.helping = att; startFight(b, att);
+        b.helping = att; b.helpFor = p; startFight(b, att);
         say(b, pick(['hang on!', 'I got you', 'incoming!', 'helping!', 'need a hand?']));
       }
     }
@@ -478,6 +478,7 @@ export function onPlayerDeath() {
 
 const EMOTES = { wave: 'wave', dance: 'burst into dance', cheer: 'cheer', bow: 'bow', laugh: 'laugh', thank: 'thank' };
 export function onPlayerChat(text) {
+  if (G.remote && !G.predicting) return G.remote('onPlayerChat', [...arguments]); // (multiplayer: the server does it)
   const p = G.player;
   const t = text.trim(); if (!t) return;
   if (t.startsWith('/')) {
@@ -512,7 +513,7 @@ function replyTo(t, b) {
   const s = t.toLowerCase();
   if (/\b(hi|hello|hey|yo|sup|hiya|greetings)\b/.test(s)) return pick(['hey!', 'o/', 'hi :)', 'hello!', 'heya']);
   if (/\b(help|halp)\b/.test(s)) {
-    if (b && G.player.inCombat) { const att = G.mobs.find(m => !m.dead && m.state === 'combat' && m.target === G.player); if (att) { b.helping = att; startFight(b, att); } return 'omw!'; }
+    if (b && G.player.inCombat) { const att = G.mobs.find(m => !m.dead && m.state === 'combat' && m.target === G.player); if (att) { b.helping = att; b.helpFor = G.player; startFight(b, att); } return 'omw!'; }
     return pick(['what do you need?', 'check your quest log (L), objectives are on the right too']);
   }
   if (/\b(where|how)\b/.test(s)) return pick(['open your map with M', 'quest givers have a yellow ! over their heads', 'ask the Marshal by the well']);
@@ -525,6 +526,7 @@ function replyTo(t, b) {
 }
 
 export function interactBot(b) {
+  if (G.remote && !G.predicting) return G.remote('interactBot', [...arguments]); // (multiplayer: the server does it)
   const p = G.player;
   if (dist2d(b.pos, p.pos) > 12) return;
   emit('chat', `You wave at ${b.name}.`, 'emote');

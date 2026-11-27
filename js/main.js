@@ -26,6 +26,7 @@ import { svgIcon } from './icons.js';
 import { settings, setSetting, onSetting, applyPreset } from './settings.js';
 import { onPlayerChat, interactBot } from './sim/bots.js';
 import { initGamepad, pollGamepad, setUsingPad, isUsingPad, interact } from './gamepad.js';
+import { NET, findServer, connect, netFrame } from './net/client.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -329,6 +330,15 @@ $('btnCreate').onclick = () => {
 };
 $('btnContinue').onclick = () => { const s = loadSave(); if (s) startGame(s, false); };
 setupCreate();
+// served by the multiplayer server (npm run server)? then offer to play in its shared world
+let serverInfo = null;
+findServer().then((info) => {
+  serverInfo = info; if (!info) return;
+  $('onlineBox').style.display = 'block';
+  $('onlineText').textContent = `Play online: join this server's world (${info.players.length ? info.players.length + ' playing: ' + info.players.join(', ') : 'nobody else there yet'})`;
+  document.querySelector('#createScreen .credits').textContent = 'Multiplayer server • Your character saves in your browser';
+});
+const online = () => !!serverInfo && $('onlineToggle').checked;
 // dev live reload (npm run dev): after an automatic reload, drop straight back into the game
 try {
   if (sessionStorage.getItem('goldmeadow_dev_resume')) {
@@ -337,17 +347,23 @@ try {
   }
 } catch (e) { /* storage blocked */ }
 
-function startGame(save, fresh) {
+async function startGame(save, fresh) {
+  if (online()) {
+    // the server's world: your character joins it (it keeps your save as it is, and you keep saving it here)
+    $('btnCreate').disabled = $('btnContinue').disabled = true;
+    try { await connect(save); }
+    catch (e) { $('btnCreate').disabled = $('btnContinue').disabled = false; alert(e.message); return; }
+  }
   $('createScreen').style.display = 'none';
   $('hud').style.display = 'block';
-  createPlayer(save);
-  spawnWorldUnits();
+  if (!NET.on) { createPlayer(save); spawnWorldUnits(); }
   UI.initUI();
   updateMarkers();
   started = true;
   cam.yaw = G.player.yaw;
   UI.zoneText(ZONE_NAME, 'Ashford');
   UI.chat(`Welcome to ${ZONE_NAME}, ${G.player.name}!`, 'sys');
+  if (NET.on) { const o = G.players.filter(q => q !== G.player).map(q => q.name); UI.chat(o.length ? `Also playing: ${o.join(', ')}.` : 'You are the first one here. Others can join at this address.', 'sys'); }
   UI.chat('Press H for controls. Speak with NPCs marked with a yellow ! to find quests.', 'sys');
   if (fresh) UI.chat('Marshal Hendry stands near the village well. He looks like he could use some help.', 'quest');
   sfx('questAccept');
@@ -365,7 +381,7 @@ initGamepad({
   resetCamera: () => { cam.yaw = G.player.yaw; cam.pitch = 0.28; },
 });
 
-let last = performance.now(), saveTimer = 0, previewT = 0;
+let last = performance.now(), saveTimer = 0, previewT = 0, markerT = 0;
 // ---------------- FPS counter (F3) ----------------
 const fpsEl = $('fps');
 let fpsFrames = 0, fpsTime = 0, fpsWorst = 0;
@@ -432,7 +448,11 @@ function frame(now) {
   if (UI.anyWindowOpen() && document.activeElement && document.activeElement.tagName === 'INPUT') { input.fwd = input.strafe = 0; }
   if (UI.anyWindowOpen() && locked()) unlockMouse(); // a window the game opened (loot, death, dialogue) needs the cursor
   if (G.hovered && !G.hovered.dead) { if (G.target !== G.hovered) setTarget(G.hovered); G.targetUntil = G.t + 4; }
-  updateGame(dt, input);
+  if (NET.on || NET.ws) { // online (or was: once disconnected, the world just stands still)
+    netFrame(dt, input);
+    markerT -= dt; if (markerT <= 0) { markerT = 0.5; updateMarkers(); }
+    if (G.waypoint && Math.hypot(p.pos.x - G.waypoint.x, p.pos.z - G.waypoint.z) < 7) { UI.chat(`You have reached ${G.waypoint.name}.`, 'sys'); G.waypoint = null; }
+  } else updateGame(dt, input);
   updateView(dt);
   updateCamera(dt);
   UI.updateUI(camera, dt);

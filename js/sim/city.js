@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { CITY, cp, cd, DISTRICTS, LANDMARKS, CITY_LINES as LINES, GUARD_GREET } from './data.js';
 import { STREETS, wallSD, HOUSES } from './cityplan.js';
 import { heightAt, surfaceAt } from './terrain.js';
-import { G, addUnit, dist2d, turnTo } from './game.js';
+import { G, addUnit, dist2d, turnTo, nearestPlayer, playerDist } from './game.js';
 import { emit } from './events.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -175,11 +175,12 @@ export function spawnCity() {
 
 function say(c, text) {
   emit('bubble', c, text);
-  if (dist2d(c.pos, G.player.pos) < 25) emit('chat', `[${c.name}] says: ${text}`, 'say');
+  if (playerDist(c.pos) < 25) emit('chat', `[${c.name}] says: ${text}`, 'say');
 }
 export function interactCitizen(c) {
+  if (G.remote && !G.predicting) return G.remote('interactCitizen', [...arguments]); // (multiplayer: the server does it)
   if (c.role === 'guard') { emit('openNpc', c); return; }
-  c.talkUntil = G.t + 6; c.yaw = Math.atan2(G.player.pos.x - c.pos.x, G.player.pos.z - c.pos.z);
+  c.talkUntil = G.t + 6; c.talkTo = G.player; c.yaw = Math.atan2(G.player.pos.x - c.pos.x, G.player.pos.z - c.pos.z);
   const list = LINES[c.sub] ? c.sub : 'any', i = Math.floor(Math.random() * LINES[list].length), line = LINES[list][i];
   say(c, line);
   const g = c.role === 'guard' || c.role === 'bard' ? 'm' : c.role === 'kid' ? 'f' : (c.voice.gender === 'female' ? 'f' : 'm');
@@ -198,7 +199,7 @@ function walkTo(c, x, z, dt, sp) {
 
 function updatePerson(c, dt, near) {
   c.speed = 0;
-  const p = G.player;
+  const p = (c.talkUntil > G.t && c.talkTo) || nearestPlayer(c.pos) || G.players[0];
   // the daily round: every few seconds, check whether it's time to be somewhere else
   if (c.role !== 'guard' && c.house != null && G.t > (c.nextCheck || 0)) {
     c.nextCheck = G.t + rand(3, 8);
@@ -207,7 +208,7 @@ function updatePerson(c, dt, near) {
     if (want === 'work' && c.mode === 'work' && c.inHouse != null && G.t > c.workUntil) { c.breakUntil = G.t + rand(40, 90); want = 'street'; } // a break from work
     if (want !== c.mode && !(c.plan && c.plan.length)) tripTo(c, want);
   }
-  if (c.talkUntil > G.t || (G.npcOpen === c)) {
+  if (c.talkUntil > G.t || (G.npcOpen === c) || c.talkTo && c.talkTo._ctx?.npcOpen === c) {
     c.yaw = turnTo(c.yaw, Math.atan2(p.pos.x - c.pos.x, p.pos.z - c.pos.z), dt * 5);
   } else if (c.plan && c.plan.length) {
     const [x, z] = c.plan[0];
@@ -247,18 +248,17 @@ function updatePerson(c, dt, near) {
     // chatter
     if (G.t > c.sayAt) {
       c.sayAt = G.t + rand(c.sub === 'trader' ? 14 : 30, c.sub === 'trader' ? 30 : 80);
-      if (dist2d(c.pos, p.pos) < 22 && Math.random() < (c.role === 'kid' ? 0.4 : 0.5)) say(c, pick(LINES[c.sub] || LINES.any));
+      if (playerDist(c.pos) < 22 && Math.random() < (c.role === 'kid' ? 0.4 : 0.5)) say(c, pick(LINES[c.sub] || LINES.any));
     }
   }
 }
 
 export function updateCity(dt) {
   if (!initialized) return;
-  const p = G.player;
   // the city only comes alive when someone is near it
-  const active = Math.hypot(p.pos.x - CITY.x, p.pos.z - CITY.z) < CITY.r + 70;
+  const active = G.players.some(p => Math.hypot(p.pos.x - CITY.x, p.pos.z - CITY.z) < CITY.r + 70);
   for (const c of citizens) {
     c.hidden = !active;
-    if (active) updatePerson(c, dt, dist2d(c.pos, p.pos) < 90);
+    if (active) updatePerson(c, dt, playerDist(c.pos) < 90);
   }
 }

@@ -265,12 +265,14 @@ function updateCastBar() {
 // ---------------- nameplates & floaters ----------------
 const plates = new Map();
 export function createNameplate(u) {
+  if (plates.has(u)) return;
   const el = document.createElement('div');
   el.className = 'plate ' + u.kind;
   const bubble = '<div class="bubble"></div>';
   if (u.kind === 'npc' || u.kind === 'citizen') el.innerHTML = `${bubble}<div class="pn">${esc(u.name)}</div>${u.title ? `<div class="pt">&lt;${esc(u.title)}&gt;</div>` : ''}`;
   else if (u.kind === 'bot') el.innerHTML = `${bubble}<div class="pn"><span class="pl"></span> ${esc(u.name)}</div>${u.guild ? `<div class="pt">&lt;${esc(u.guild)}&gt;</div>` : ''}<div class="pbar"><div class="pfill"></div></div>`;
   else if (u.kind === 'escort') el.innerHTML = `${bubble}<div class="pn">${esc(u.name)}</div>${u.title ? `<div class="pt">&lt;${esc(u.title)}&gt;</div>` : ''}<div class="pbar"><div class="pfill"></div></div>`;
+  else if (u.kind === 'player' && u !== G.player) { el.className = 'plate bot friend'; el.innerHTML = `${bubble}<div class="pn"><span class="pl"></span> ${esc(u.name)}</div>${u.title ? `<div class="pt">&lt;${esc(u.title)}&gt;</div>` : ''}<div class="pbar"><div class="pfill"></div></div>`; } // another real player
   else if (u.kind === 'player') el.innerHTML = bubble;
   else el.innerHTML = `<div class="pn"><span class="pl"></span> ${esc(u.name)}</div><div class="pbar"><div class="pfill"></div></div><div class="pcast"><div class="pcfill"></div></div>`;
   $('plates').appendChild(el);
@@ -298,14 +300,14 @@ function updatePlates(camera) {
     if (pl.bubble) pl.bubble.style.display = talking ? 'block' : 'none';
     // someone on another floor of the same building (below you, or hidden above) gets no nameplate
     const near = (settings.nameplates ? d < maxD : G.npcOpen === u) && Math.abs(u.pos.y - G.player.pos.y) < 3.5;
-    const show = u.mesh && u.mesh.visible && (near || talking || G.target === u) && !((u.kind === 'mob' || u.kind === 'bot') && u.dead && G.target !== u) && (u.kind !== 'player' || talking);
+    const show = u.mesh && u.mesh.visible && (near || talking || G.target === u) && !((u.kind === 'mob' || u.kind === 'bot') && u.dead && G.target !== u) && (u.kind !== 'player' || u !== G.player || talking);
     let sp = show ? project(u.pos, u.model.height + 0.55 + (u.kind === 'npc' && u.marker && u.marker.visible ? 1.3 : 0), camera) : null;
     if (!sp) { if (pl.el.style.display !== 'none') pl.el.style.display = 'none'; continue; }
     pl.el.style.display = 'block';
     pl.el.style.transform = `translate(${sp[0]}px, ${sp[1]}px) translate(-50%, -100%)`;
     pl.el.style.opacity = d > maxD - 8 ? Math.max(talking || G.target === u ? 1 : 0, (maxD - d) / 8) : 1;
     pl.el.classList.toggle('targeted', G.target === u);
-    if (u.kind === 'bot') {
+    if (u.kind === 'bot' || u.kind === 'player' && pl.lvl) {
       if (pl.lvl.textContent != u.level) pl.lvl.textContent = u.level;
       pl.fill.style.width = (u.hp / u.maxHp * 100) + '%';
     }
@@ -371,6 +373,13 @@ function updateMinimap() {
     if (x < 0 || y < 0 || x > S || y > S) continue;
     ctx.fillStyle = '#5aa8ff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(x, y, 2.6, 0, 7); ctx.fill(); ctx.stroke();
+  }
+  for (const o of G.players) { // the other real players, brighter (and kept at the edge when far)
+    if (o === p) continue;
+    let [x, y] = toMap(o.pos.x, o.pos.z);
+    const k = Math.max(Math.abs(x - S / 2), Math.abs(y - S / 2)) / (S / 2 - 6); if (k > 1) { x = S / 2 + (x - S / 2) / k; y = S / 2 + (y - S / 2) / k; }
+    ctx.fillStyle = o.dead ? '#888' : '#5aff8a'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(x, y, 3.6, 0, 7); ctx.fill(); ctx.stroke();
   }
   for (const n of G.nodes || []) {
     if (!n.active || !profOf(n.def.prof)) continue;

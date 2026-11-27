@@ -124,6 +124,7 @@ export function craftProblem(rid) {
   return null;
 }
 export function startCraft(rid, count = 1) {
+  if (G.remote && !G.predicting) return G.remote('startCraft', [...arguments]); // (multiplayer: the server does it)
   const p = G.player, r = RECIPES[rid];
   const why = craftProblem(rid); if (why) return err(why);
   if (p.cast) return err('You are busy');
@@ -163,6 +164,7 @@ export function trainOptions(trainer) {
   return out;
 }
 export function train(id, rank) {
+  if (G.remote && !G.predicting) return G.remote('train', [...arguments]); // (multiplayer: the server does it)
   const p = G.player, R = PROF_RANKS[rank];
   if (p.money < R.cost) return err('You do not have enough money');
   const pr = profOf(id);

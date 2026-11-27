@@ -210,7 +210,7 @@ function onSpawn(u) {
     mk.scale.multiplyScalar(1 / u.mesh.scale.x); // same size above small NPCs (Pip) as above everyone else
     u.mesh.add(mk); u.marker = mk; mk.visible = false;
   }
-  if (u.kind !== 'player') UI.createNameplate(u);
+  if (u !== G.player) UI.createNameplate(u); // (other real players get one too)
 }
 
 // ======================================================================
@@ -490,6 +490,7 @@ export function initView(scene) {
   initCombatView(scene);
   on('swing', (u, kind, hitSomething) => { if (!hitSomething && near(u.pos, 40)) sfx('strike', { weapon: kind === 'spell' ? 'staff' : 'sword', target: 'flesh', outcome: 'miss', style: kind === 'overhead' ? 'heavy' : 'normal', pos: u === G.player ? null : u.pos, vol: u === G.player ? 0.9 : 0.6, contact: 0.15 }); });
   on('levelup', (u) => {
+    if (u !== G.player) { if (near(u.pos, 80)) pillarEffect({ pos: u.pos, color: 0xffd84a, follow: u }); return; } // another player's
     UI.bigText(`Level ${u.level}!`, 'level');
     pillarEffect({ pos: u.pos, color: 0xffd84a, follow: u });
     sfx('levelup');

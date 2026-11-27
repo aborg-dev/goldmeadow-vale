@@ -19,7 +19,7 @@ const D2R = Math.PI / 180;
 //   reach / radius (m), dist + speed (lunges, charges), block / parry: false = can't be, heavy (staggers if
 //   it connects), knock (m), next (a follow-up move: combos), proj { speed, grav, size, color, count, spread }
 const A = (o) => ({ kind: 'arc', range: [0, (o.reach ?? 2) * 0.8], recover: 0.6, cd: 0.8, dmg: 1, arc: 80, reach: 2, weight: 1, ...o }); // starts well inside its reach
-const KITS = {
+export const KITS = {
   wolf: { style: 'skirmish', pref: 4.2, speed: 7.2, poise: 0.8, moves: {
     bite: A({ windup: 0.42, recover: 0.55, reach: 1.9, arc: 70, dmg: 0.85, name: 'Bite', weight: 2 }),
     lunge: { kind: 'lunge', range: [3.4, 8], windup: 0.62, dist: 7, speed: 15, recover: 0.85, cd: 4, dmg: 1.1, knock: 1, name: 'Lunge' },

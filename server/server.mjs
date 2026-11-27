@@ -1,0 +1,245 @@
+// The multiplayer server: runs the one world (the same simulation as single-player, js/sim/), serves the
+// game's files, and keeps every connected browser in step over a WebSocket.
+//
+//   npm run server            # port 8080, reachable from other machines on the network
+//   npm run server -- 9000    # another port
+//
+// Players open http://<this machine>:8080/ and pick "Join server" on the start screen. Each player's
+// character is the one saved in their own browser; the server only holds the shared world.
+//
+// Each step (30 a second) the server applies every player's latest input, runs the world, and collects
+// what the simulation emitted. Every other step it sends each player a snapshot: what changed on every
+// unit since their last one, and the events meant for them (their own damage numbers and messages, and
+// everything that happened near them). Browsers predict their own movement and draw everyone else a
+// little in the past, smoothly (js/net/client.js).
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+import {
+  G, createPlayer, spawnWorldUnits, updateGame, removeUnit, startEvade, asPlayer, setTarget, dealDamage,
+  useAbility, useBagItem, sellItem, unequip, buyItem, sellJunk, takeLoot, acceptQuest, turnInQuest, abandonQuest,
+  releaseSpirit, destroyItem, openLoot, startCollect, interruptCast,
+} from '../js/sim/game.js';
+import { startCraft, train } from '../js/sim/crafting.js';
+import { interactCitizen } from '../js/sim/city.js';
+import { onPlayerChat, interactBot } from '../js/sim/bots.js';
+import { onAny } from '../js/sim/events.js';
+import { EVENTS, eventStatus } from '../js/sim/worldevents.js';
+import { CLASSES } from '../js/sim/data.js';
+import { PROTOCOL, TICK, SNAP_EVERY, registerData, enc, SKIP, audienceOf, placeOf } from '../js/net/wire.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PORT = +(process.argv[2] || process.env.PORT || 8080);
+const MAX_PLAYERS = 8;
+const NEAR = 220; // events further than this from a player aren't sent to them
+const SEE = 180;  // nor changes to things further than this (they catch up when the player comes near)
+const PROF = process.env.NETPROF ? {} : null; // NETPROF=1: which fields cost the most bandwidth
+if (PROF) process.on('SIGTERM', () => { console.log(Object.entries(PROF).sort((a, b) => b[1] - a[1]).slice(0, 40).map(([k, v]) => k + ' ' + (v / 1024).toFixed(0) + 'K').join('\n')); process.exit(0); });
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+
+// ---------------------------------------------------------------- the world
+registerData();
+G.server = true;
+const ids = new Map(), ents = new Map(); // entity <-> id: everything the simulation spawned
+let nextId = 1;
+function track(u) { if (!ids.has(u)) { const id = nextId++; ids.set(u, id); ents.set(id, u); } return ids.get(u); }
+const gone = []; // ids removed since the last snapshot
+const shots = new Set(); // ids of projectiles in flight
+
+/** All of an entity's fields, for the wire: { field: JSON }. */
+function fieldsOf(u) {
+  const out = {};
+  for (const k of Object.keys(u)) {
+    if (SKIP.has(k)) continue;
+    const e = enc(u[k], ids, 1);
+    if (e !== undefined) out[k] = JSON.stringify(e);
+  }
+  return out;
+}
+const parseFields = (f) => { const o = {}; for (const k in f) o[k] = JSON.parse(f[k]); return o; };
+
+// what the simulation says, as it says it: [encoded event, audience, owner, place]
+let pending = [];
+onAny((type, ...args) => {
+  if (type === 'spawn' || type === 'projectile') {
+    const u = args[0], id = track(u);
+    if (type === 'projectile') shots.add(id);
+    pending.push({ type, id, u, aud: 'all', place: u.pos });
+    return;
+  }
+  if (type === 'despawn') { const id = ids.get(args[0]); if (id != null) { gone.push(id); ids.delete(args[0]); ents.delete(id); } pending.push({ type, ref: id, aud: 'all' }); return; }
+  const aud = audienceOf(type, args, G.player);
+  if (aud === 'none') return;
+  pending.push({ type, data: JSON.stringify([type, ...args.map(a => { const e = enc(a, ids, 1); return e === undefined ? null : e; })]), aud, owner: G.player, place: placeOf(args) });
+});
+spawnWorldUnits();
+log(`world ready: ${G.mobs.length} creatures, ${G.npcs.length} NPCs, ${G.bots.length} simulated players, ${G.citizens.length} townsfolk`);
+
+// ---------------------------------------------------------------- players
+const clients = new Set();
+const BLANK = { fwd: 0, strafe: 0 };
+const EDGES = ['attack', 'attackUp', 'heavy', 'dodge', 'jump'];
+
+const RPC = {
+  useAbility, useBagItem, sellItem, unequip, buyItem, sellJunk, takeLoot, acceptQuest, turnInQuest, abandonQuest,
+  releaseSpirit, destroyItem, openLoot, startCollect, interruptCast, startCraft, train, interactCitizen, onPlayerChat, interactBot,
+  setTarget,
+};
+if (process.env.NET_DEBUG) RPC.debugDie = () => dealDamage(null, G.player, 1e6); // (tests only)
+
+function join(ws, msg) {
+  if (clients.size >= MAX_PLAYERS) return send(ws, { s: 'full' });
+  const sv = msg.save || {};
+  if (!CLASSES[sv.cls]) return send(ws, { s: 'error', text: 'Bad character' });
+  const save = { ...sv, name: String(sv.name || 'Stranger').replace(/[^A-Za-z]/g, '').slice(0, 14) || 'Stranger' };
+  const taken = new Set(G.players.map(p => p.name));
+  while (taken.has(save.name)) save.name += 'a';
+  const p = createPlayer(save, { keep: true });
+  p.remote = true; p.input = { ...BLANK }; p.netLag = 0.15;
+  const c = { ws, p, cache: new Map(), joined: G.t, rpcBudget: 20, pending: [] };
+  ws.client = c; clients.add(c);
+  // everything there is, as it is now
+  const all = [];
+  for (const [id, u] of ents) { if (u.dead && u.hidden && u.kind === 'mob') { /* still send: it respawns */ } const f = fieldsOf(u); c.cache.set(id, f); all.push([id, parseFields(f)]); }
+  send(ws, { s: 'welcome', v: PROTOCOL, you: ids.get(p), t: G.t, d: G.dayTime, ents: all, w: worldStatus() });
+  log(`${p.name} (level ${p.level} ${p.cls}) joined: ${clients.size} playing`);
+  for (const o of clients) if (o !== c) sendChat(o, `${p.name} has joined the game.`);
+}
+function leave(c) {
+  if (!clients.has(c)) return;
+  clients.delete(c);
+  const p = c.p;
+  for (const m of G.mobs) if (m.state === 'combat' && m.target === p) startEvade(m);
+  G.players.splice(G.players.indexOf(p), 1);
+  removeUnit(p);
+  log(`${p.name} left: ${clients.size} playing`);
+  for (const o of clients) sendChat(o, `${p.name} has left the game.`);
+}
+const sendChat = (c, text) => c.pending.push(JSON.stringify(['chat', text, 'sys']));
+
+function onMessage(ws, raw) {
+  let msg; try { msg = JSON.parse(raw); } catch (e) { return; }
+  const c = ws.client;
+  if (msg.s === 'join') return c ? null : join(ws, msg);
+  if (msg.s === 'ping') return send(ws, { s: 'pong', c: msg.c, t: G.t });
+  if (!c) return;
+  const p = c.p;
+  if (msg.s === 'in') {
+    const i = msg.i || {}, cur = p.input;
+    for (const k of EDGES) if (i[k]) cur[k] = true;
+    if (i.skill) cur.skill = i.skill;
+    for (const k of ['fwd', 'strafe', 'autorun', 'sprint', 'block', 'camYaw', 'aimYaw', 'aimPitch']) cur[k] = i[k];
+    cur.aimPoint = i.aimPoint ? new (p.pos.constructor)(i.aimPoint[0], i.aimPoint[1], i.aimPoint[2]) : null;
+    if (msg.me && validMove(p, msg.me)) cur.me = msg.me;
+    if (msg.rtt != null) p.netLag = Math.max(0.05, Math.min(0.45, msg.rtt + 0.1));
+  } else if (msg.s === 'rpc') {
+    const fn = RPC[msg.n];
+    if (!fn || c.rpcBudget <= 0) return;
+    c.rpcBudget--;
+    const args = (msg.a || []).map(a => (a && typeof a === 'object' && a.$e != null ? ents.get(a.$e) : a));
+    if (args.some(a => a === undefined)) return;
+    try { asPlayer(p, () => fn(...args)); } catch (e) { log('rpc', msg.n, 'failed:', e.message); }
+  }
+}
+/** A client says where it is: believe it, unless it's moved impossibly far since the last step. */
+function validMove(p, me) {
+  if (![me.x, me.y, me.z, me.yaw].every(Number.isFinite)) return false;
+  const d = Math.hypot(me.x - p.pos.x, me.z - p.pos.z);
+  if ((me.tp | 0) !== (p.tpSeq | 0)) return true; // (it's ignored until the client catches up with a respawn)
+  return d < 25; // a blink, a charge, a lagging client: all well under this
+}
+const send = (ws, o) => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); };
+
+// ---------------------------------------------------------------- the loop
+let tick = 0, acc = 0, lastT = performance.now(), lastWorld = 0, stepMs = 0, steps = 0;
+function worldStatus() {
+  return EVENTS.map(ev => {
+    const c = ev.focus();
+    return { id: ev.def.id, state: ev.state, x: c.x, z: c.z, r: ev.def.r, st: ev.state === 'idle' && !(ev.result && G.t - ev.result.at < 8) ? null : withTiers(ev) };
+  });
+}
+function withTiers(ev) { const st = eventStatus(ev); return st && { ...st, tiers: ev.result && ev.result.tiers }; }
+
+function step() {
+  for (const c of clients) c.pending ||= [];
+  for (const p of G.players) p.input ||= { ...BLANK };
+  try { updateGame(TICK, BLANK); } catch (e) { log('tick failed:', e.stack); }
+  for (const p of G.players) { for (const k of EDGES) p.input[k] = false; p.input.skill = null; }
+  for (const c of clients) c.rpcBudget = Math.min(20, c.rpcBudget + 0.5);
+  // route this step's events
+  for (const ev of pending) {
+    for (const c of clients) {
+      if (ev.aud === 'owner' && ev.owner !== c.p) continue;
+      if (ev.aud === 'all' && ev.place && Math.hypot(ev.place.x - c.p.pos.x, ev.place.z - c.p.pos.z) > NEAR && ev.type !== 'spawn' && ev.type !== 'projectile') continue;
+      if (ev.type === 'spawn' || ev.type === 'projectile') {
+        if (!ids.has(ev.u)) continue; // came and went within the step
+        const f = fieldsOf(ev.u); c.cache.set(ev.id, f);
+        c.pending.push(JSON.stringify([ev.type, { $new: ev.id, f: parseFields(f) }]));
+      } else if (ev.type === 'despawn') { if (ev.ref != null) { c.cache.delete(ev.ref); c.pending.push(JSON.stringify(['despawn', { $e: ev.ref }])); } }
+      else c.pending.push(ev.data);
+    }
+  }
+  pending = [];
+  // projectiles that have landed
+  for (const id of shots) { const u = ents.get(id); if (!u || !G.projectiles.includes(u)) { shots.delete(id); if (u) { ids.delete(u); ents.delete(id); gone.push(id); } } }
+  if (++tick % SNAP_EVERY) return;
+  // snapshots
+  const cur = new Map();
+  for (const [id, u] of ents) cur.set(id, fieldsOf(u));
+  const w = G.t - lastWorld > 0.5 ? (lastWorld = G.t, worldStatus()) : null;
+  for (const c of clients) {
+    const e = [];
+    const px = c.p.pos.x, pz = c.p.pos.z;
+    for (const [id, f] of cur) {
+      const u = ents.get(id);
+      if (u.pos && u.kind !== 'player' && Math.abs(u.pos.x - px) + Math.abs(u.pos.z - pz) > SEE * 1.3 && Math.hypot(u.pos.x - px, u.pos.z - pz) > SEE) continue;
+      let have = c.cache.get(id); if (!have) { have = {}; c.cache.set(id, have); }
+      let d = null;
+      for (const k in f) if (have[k] !== f[k]) { (d ||= {})[k] = f[k]; have[k] = f[k]; }
+      for (const k in have) if (!(k in f)) { (d ||= {})[k] = '{"$x":1}'; delete have[k]; }
+      if (d && PROF) for (const k in d) { const u = ents.get(id); const key = (u && u.kind || '?') + '.' + k; PROF[key] = (PROF[key] || 0) + d[k].length + k.length + 4; }
+      if (d) e.push(`[${id},{${Object.entries(d).map(([k, v]) => JSON.stringify(k) + ':' + v).join(',')}}]`);
+    }
+    for (const id of gone) c.cache.delete(id);
+    const msg = `{"s":"snap","t":${G.t},"d":${G.dayTime},"e":[${e.join(',')}],"ev":[${c.pending.join(',')}],"g":${JSON.stringify(gone)}${w ? ',"w":' + JSON.stringify(w) : ''}}`;
+    c.pending = [];
+    if (c.ws.readyState === 1) { c.ws.send(msg); c.bytes = (c.bytes || 0) + msg.length; }
+  }
+  gone.length = 0;
+}
+setInterval(() => {
+  const now = performance.now();
+  acc += Math.min(0.25, (now - lastT) / 1000); lastT = now;
+  while (acc >= TICK) { acc -= TICK; const t0 = performance.now(); step(); stepMs += performance.now() - t0; steps++; }
+}, 1000 * TICK / 2);
+setInterval(() => {
+  if (!clients.size) { stepMs = steps = 0; return; }
+  log(`${clients.size} playing; a step takes ${(stepMs / Math.max(1, steps)).toFixed(1)} ms; sending ${[...clients].map(c => `${c.p.name} ${((c.bytes || 0) / 10240).toFixed(1)} KB/s`).join(', ')}`);
+  for (const c of clients) c.bytes = 0; stepMs = steps = 0;
+}, 10000);
+
+// ---------------------------------------------------------------- files and the socket
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.woff2': 'font/woff2' };
+const server = http.createServer((req, res) => {
+  const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (url === '/net-info') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ protocol: PROTOCOL, players: [...clients].map(c => c.p.name), max: MAX_PLAYERS })); return; }
+  let file = path.join(ROOT, url === '/' ? 'index.html' : url);
+  if (!file.startsWith(ROOT + path.sep) || /[\\/]\.|node_modules[\\/](?!three)|[\\/]tools[\\/]\.tts/.test(path.relative(ROOT, file))) { res.writeHead(404); res.end(); return; }
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404); res.end('not found'); return; }
+    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
+    fs.createReadStream(file).pipe(res);
+  });
+});
+const wss = new WebSocketServer({ server, path: '/net', maxPayload: 64 * 1024 });
+wss.on('connection', (ws) => {
+  ws.on('message', (raw) => onMessage(ws, raw));
+  ws.on('close', () => { if (ws.client) leave(ws.client); });
+});
+server.listen(PORT, () => {
+  const lan = Object.values(os.networkInterfaces()).flat().filter(a => a && a.family === 'IPv4' && !a.internal).map(a => a.address);
+  log(`Goldmeadow Vale server on port ${PORT}: open http://localhost:${PORT}/${lan.length ? ' (or http://' + lan[0] + ':' + PORT + '/ from another machine)' : ''}`);
+});

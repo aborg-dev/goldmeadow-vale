@@ -9,7 +9,7 @@
 // Shots (u -> shot()) fly straight or lobbed and can miss.
 import * as THREE from 'three';
 import {
-  G, dealDamage, engage, applyAura, strike, dist2d, turnTo, hasAura, removeAura, heal, weaponDamage, err, setTarget,
+  G, dealDamage, engage, applyAura, strike, dist2d, turnTo, hasAura, removeAura, heal, weaponDamage, err, setTarget, asPlayer,
 } from './game.js';
 import { emit } from './events.js';
 import { heightAt, collide, surfaceAt } from './terrain.js';
@@ -239,7 +239,7 @@ function step(u, yaw, d) {
 /** Hostile units an actor can hit. */
 export function foesOf(u) {
   if (isActor(u)) return G.mobs.filter(m => !m.dead && !m.hidden && m.state !== 'evade' && !m.def.dummy || (m.def.dummy && !m.dead));
-  return [G.player, ...G.bots].filter(t => t && !t.dead && !t.hidden);
+  return [...G.players, ...G.bots].filter(t => t && !t.dead && !t.hidden);
 }
 /** Everyone in front of an actor within an arc and reach. */
 export function inArc(u, list, arcDeg, reach, yaw = u.yaw) {
@@ -264,7 +264,8 @@ function swingHits(u, mv) {
  * while staggered, poise, knockback, and the damage itself.
  */
 export function hitMob(src, m, mv, amount, o = {}) {
-  if (m.dead) return;
+  if (m.dead || G.predicting) return;
+  if (src.kind === 'player' && src !== G.player) return asPlayer(src, () => hitMob(src, m, mv, amount, o));
   const def = m.def || {};
   let dmg = amount, outcome = 'hit';
   const fromYaw = Math.atan2(src.pos.x - m.pos.x, src.pos.z - m.pos.z), front = Math.abs(angDiff(fromYaw, m.yaw)) < 70 * D2R;
@@ -291,6 +292,7 @@ export function hitMob(src, m, mv, amount, o = {}) {
   if (src.kind === 'player') { emit('hitstop', mv.heavy ? 0.09 : 0.045); if (G.target !== m) setTarget(m); G.targetUntil = G.t + 6; }
 }
 export function stagger(u, dur) {
+  if (G.predicting) return;
   u.staggerUntil = G.t + dur;
   if (u.ai) { u.ai.phase = 'stagger'; u.ai.t0 = G.t; u.ai.until = G.t + dur; }
   if (u.cast) u.cast = null;
@@ -303,6 +305,7 @@ function knock(m, src, d) {
 }
 /** Area damage from an actor (a fireball's blast, a meteor, a thunder clap). */
 export function explode(src, pos, radius, dmg, o = {}) {
+  if (G.predicting) return;
   if (o.fx !== false) emit('fx', 'blast', { pos: pos.clone(), radius, color: o.color ?? (o.school === 'frost' ? 0x9ad8ff : 0xff8a3a) });
   for (const m of foesOf(src)) {
     const d = Math.hypot(m.pos.x - pos.x, m.pos.z - pos.z);
@@ -319,6 +322,11 @@ export function explode(src, pos, radius, dmg, o = {}) {
  */
 export function landHit(m, tgt, move, amount, o = {}) {
   if (tgt.dead) return 'miss';
+  if (tgt.kind === 'player' && tgt !== G.player) return asPlayer(tgt, () => landHit(m, tgt, move, amount, o));
+  // a player on the network sees the blow coming a little late (their lag, and the client's smoothing
+  // delay), and their block or roll reaches us late too: settle the hit that much later, so what
+  // counts is what they did when they saw it
+  if (tgt.netLag > 0.03 && !o.settled) { setTimeoutSim(Math.min(0.45, tgt.netLag), () => landHit(m, tgt, move, amount, { ...o, settled: true })); return 'later'; }
   if (tgt.iframeUntil && G.t < tgt.iframeUntil && G.t >= (tgt.iframeFrom || 0)) {
     if (tgt.kind === 'player') emit('float', tgt, 'Dodged', 'miss');
     strike(m, tgt, 'miss'); return 'dodge';
@@ -381,6 +389,7 @@ let sid = 1;
  *      onHit(tgt | null, pos), hits: 'mobs' | 'actors' }
  */
 export function shot(src, o) {
+  if (G.predicting) return null; // (the server's shot comes in a moment)
   const from = o.from ? o.from.clone() : src.pos.clone().add(new THREE.Vector3(Math.sin(src.yaw) * 0.6, 1.45 * ((src.def?.scale) || 1), Math.cos(src.yaw) * 0.6));
   let dir;
   if (o.aim && o.aim.point) dir = o.aim.point.clone().sub(from).normalize();
@@ -409,7 +418,7 @@ export function updateShots(dt) {
     for (let k = 0; k < steps && !done; k++) {
       s.vel.y -= s.grav * h;
       s.pos.addScaledVector(s.vel, h);
-      const list = s.hits === 'mobs' ? G.mobs : [G.player, ...G.bots];
+      const list = s.hits === 'mobs' ? G.mobs : [...G.players, ...G.bots];
       for (const u of list) {
         if (!u || u.dead || u.hidden || s.hit.has(u) || u === s.src) continue;
         if (u.kind === 'mob' && u.state === 'evade') continue;
@@ -534,7 +543,7 @@ export const SKILLS = {
   } },
 };
 const simTimers = [];
-function setTimeoutSim(sec, fn) { simTimers.push({ at: G.t + sec, fn }); }
+function setTimeoutSim(sec, fn) { if (G.predicting) return; simTimers.push({ at: G.t + sec, fn }); }
 export function runCombatTimers() { for (let i = simTimers.length - 1; i >= 0; i--) if (G.t >= simTimers[i].at) simTimers.splice(i, 1)[0].fn(); }
 
 /** Use a skill from the bar, aimed. Returns true if it started. */
