@@ -37,7 +37,7 @@ function lane(m, length, width, dur, color = 0xff6a1a, mv = null) {
   return add(mesh, dur, (k) => {
     mesh.position.set(m.pos.x, groundY(m.pos.x, m.pos.z) + 0.02, m.pos.z);
     const yaw = m.ai && m.ai.yaw != null && m.ai.move === mv ? m.ai.yaw : m.yaw; // along its aim (where it'll actually go)
-    mesh.rotation.set(-Math.PI / 2, 0, -yaw + Math.PI);
+    mesh.rotation.set(-Math.PI / 2, 0, yaw + Math.PI); // (lying flat, the plane's z-turn maps onto the world's yaw directly)
     mesh.material.opacity = 0.12 + 0.3 * k; mesh.scale.y = 0.3 + 0.7 * k;
   });
 }
