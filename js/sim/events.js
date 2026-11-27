@@ -21,6 +21,9 @@ let muted = 0;
 /** Run fn without anything it emits going anywhere (a networked client predicting its own player). */
 export function silently(fn) { muted++; try { return fn(); } finally { muted--; } }
 
+/** Emit even while silenced (a client's instant feedback on its own predicted hit). */
+export function emitLoud(type, ...args) { const m = muted; muted = 0; try { emit(type, ...args); } finally { muted = m; } }
+
 export function emit(type, ...args) {
   if (muted) return;
   const l = handlers.get(type);

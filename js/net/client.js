@@ -8,9 +8,9 @@
 // switched off: G.predicting), and the server takes your word for where you are.
 import * as THREE from 'three';
 import { G, updatePlayer, personalLoot, setTarget } from '../sim/game.js';
-import { emit, silently } from '../sim/events.js';
+import { emit, emitLoud, silently } from '../sim/events.js';
 import { setRemoteEvents } from '../sim/worldevents.js';
-import { PROTOCOL, registerData, dec } from './wire.js';
+import { PROTOCOL, registerData, dec, enc } from './wire.js';
 
 // how far in the past everyone else is drawn (s): a little more than a snapshot apart on a steady
 // connection; more on one that delivers unevenly (it adapts to how late snapshots turn up)
@@ -24,7 +24,7 @@ const LISTS = { mob: 'mobs', npc: 'npcs', bot: 'bots', object: 'objects', node: 
 export const NET = { on: false, ws: null, you: null, rtt: 0.1, status: 'offline', name: '', interp: 0.12, jitter: 0, starved: 0,
   stats: { bytes: 0, msgs: 0, frames: 0, ms: 0, maxMs: 0, welcome: 0, joinMs: 0 } }; // (for tests: what the connection costs)
 const ents = new Map(); // id -> entity
-let lastBlock = false, snaps = [], newest = 0, offset = null, sendT = 0, edges = {}, serverPos = new THREE.Vector3(), lastPing = 0;
+let claims = [], claimed = new Map(), lastClaim = 0, lastBlock = false, snaps = [], newest = 0, offset = null, sendT = 0, edges = {}, serverPos = new THREE.Vector3(), lastPing = 0;
 
 /** The address of the game server this page came from, if it came from one. */
 export async function findServer() {
@@ -52,7 +52,7 @@ export function connect(save, url = defaultUrl(), password = '') {
       if (m.s === 'welcome') { NET.stats.welcome = e.data.length; NET.stats.joinMs = performance.now() - t0; }
       if (m.s === 'welcome') { welcome(m); NET.status = 'online'; resolve(G.player); }
       else if (m.s === 'snap') { clock(m.t); track(m); now(m); snaps.push(m); newest = m.t; }
-      else if (m.s === 'ev') { for (const ev of m.ev) { try { emit(ev[0], ...ev.slice(1).map(a => dec(a, ents))); } catch (err) { console.warn('net event', ev[0], err); } } } // (about you: at once)
+      else if (m.s === 'ev') { for (const ev of m.ev) { if (already(ev[0], ev.slice(1))) continue; try { emit(ev[0], ...ev.slice(1).map(a => dec(a, ents))); } catch (err) { console.warn('net event', ev[0], err); } } } // (about you: at once)
       else if (m.s === 'pong') { const r = performance.now() / 1000 - m.c; NET.rtt = NET.rtt * 0.7 + r * 0.3; }
       else if (m.s === 'full') reject(new Error('The server is full'));
       else if (m.s === 'error') { reject(new Error(m.text)); ws.close(); }
@@ -72,6 +72,18 @@ function welcome(m) {
   serverPos.copy(G.player.pos);
   for (const [, u] of ents) { u._announced = true; emit(isShot(u) ? 'projectile' : 'spawn', u); }
   if (m.w) setRemoteEvents(m.w);
+  // what your own swings hit: yours to say (as in Valheim), at once here, and to the server with your input
+  G.onClaim = (src, m, mv, amount, o) => {
+    if (m.netId == null) return;
+    const byId = { get: (v) => v && v.netId };
+    claims.push({ e: m.netId, mv: enc(mv, byId, 1), a: Math.round(amount * 10) / 10, o: enc({ school: o.school, crit: o.crit, ability: o.ability, quiet: o.quiet, stagMul: o.stagMul }, byId, 1) });
+    const t = performance.now(); claimed.set(m.netId, t); lastClaim = t;
+    const def = m.def || {}, fromYaw = Math.atan2(src.pos.x - m.pos.x, src.pos.z - m.pos.z), front = Math.abs(Math.atan2(Math.sin(fromYaw - m.yaw), Math.cos(fromYaw - m.yaw))) < 1.22;
+    const outcome = front && !mv.heavy && (def.shell || m.guarding) && !(m.staggerUntil > G.t) ? 'parry' : 'hit';
+    if (!o.quiet) emitLoud('strike', src, m, outcome, mv.swing || (mv.heavy ? 'heavy' : 'normal'));
+    emitLoud('hitstop', mv.heavy ? 0.09 : 0.045);
+    emitLoud('hit', m, { amount: Math.round(amount), school: o.school || 'physical', src, dot: false, crit: false });
+  };
   // actions the UI asks for go to the server
   G.remote = (name, args) => {
     if (name === 'useAbility') { edges.skill = args[0]; return; } // a skill goes with your input, so it's predicted too
@@ -130,6 +142,15 @@ function track(m) {
 const PERSONAL = new Set(['float', 'chat', 'refresh', 'castbar', 'lootWindow', 'error', 'hitstop', 'toast', 'bigText', 'deathScreen', 'talk', 'openNpc', 'levelup']);
 const ABOUT = new Set(['hit', 'strike', 'swing', 'impact', 'parry', 'stagger', 'skill']);
 const mentions = (args, id) => args.some(a => a && a.$e === id || a && a.src && a.src.$e === id);
+/** The server's word on a hit this browser already showed (its sound, pause, flinch): not twice. */
+function already(type, args) {
+  if (type === 'swing') return args[0] && args[0].$e === NET.you;
+  const t = performance.now();
+  if (type === 'hitstop') return t - lastClaim < 900;
+  if (type === 'strike') return args[0] && args[0].$e === NET.you && t - (claimed.get(args[1] && args[1].$e) || 0) < 900;
+  if (type === 'hit') return args[1] && args[1].src && args[1].src.$e === NET.you && t - (claimed.get(args[0] && args[0].$e) || 0) < 900;
+  return false;
+}
 function now(m) {
   const me = G.player; if (!me) return;
   // your own state first (it isn't smoothed), and the loot of any corpse you're opening
@@ -137,6 +158,7 @@ function now(m) {
   for (const ev of m.ev) {
     const [type, ...args] = ev;
     if (!(PERSONAL.has(type) || ABOUT.has(type) && mentions(args, NET.you))) continue;
+    if (already(type, args)) { ev.done = true; continue; }
     if (type === 'lootWindow' && args[0] && args[0].$e != null) { const row = m.e.find(([id]) => id === args[0].$e); const u = ents.get(args[0].$e); if (row && u && row[1].loots !== undefined) u.loots = dec(row[1].loots, ents); }
     ev.done = true;
     try { emit(type, ...args.map(a => dec(a, ents))); } catch (e) { console.warn('net event', type, e); }
@@ -199,14 +221,15 @@ function frame(dt, input) {
   if (input.skill) edges.skill = input.skill;
   sendT += dt;
   // a press (attack, roll, a block raised or lowered) goes at once; walking can wait for the next send
-  const pressed = input.attack || input.attackUp || input.heavy || input.dodge || input.jump || input.skill || !!input.block !== lastBlock;
+  const pressed = input.attack || input.attackUp || input.heavy || input.dodge || input.jump || input.skill || !!input.block !== lastBlock || claims.length;
   lastBlock = !!input.block;
   if (sendT >= SEND_EVERY || pressed) {
     sendT = 0;
     const i = { fwd: input.fwd, strafe: input.strafe, autorun: input.autorun, sprint: input.sprint, block: input.block, camYaw: input.camYaw, aimYaw: input.aimYaw, aimPitch: input.aimPitch,
       aimPoint: input.aimPoint ? [+input.aimPoint.x.toFixed(2), +input.aimPoint.y.toFixed(2), +input.aimPoint.z.toFixed(2)] : null, ...edges };
     edges = {};
-    send({ s: 'in', i, rtt: +NET.rtt.toFixed(3), lag: +(NET.rtt + NET.interp).toFixed(3), me: { x: +p.pos.x.toFixed(3), y: +p.pos.y.toFixed(3), z: +p.pos.z.toFixed(3), yaw: +p.yaw.toFixed(3), g: p.onGround ? 1 : 0, sw: p.swimming ? 1 : 0, sp: +(p.moveSpeed || 0).toFixed(2), mv: p.moving ? 1 : 0, spr: p.sprinting ? 1 : 0, rel: +(p.moveRel || 0).toFixed(2), tp: p.tpSeq | 0 } });
+    const c = claims.length ? claims : undefined; claims = [];
+    send({ s: 'in', i, c, rtt: +NET.rtt.toFixed(3), lag: +(NET.rtt + NET.interp).toFixed(3), me: { x: +p.pos.x.toFixed(3), y: +p.pos.y.toFixed(3), z: +p.pos.z.toFixed(3), yaw: +p.yaw.toFixed(3), g: p.onGround ? 1 : 0, sw: p.swimming ? 1 : 0, sp: +(p.moveSpeed || 0).toFixed(2), mv: p.moving ? 1 : 0, spr: p.sprinting ? 1 : 0, rel: +(p.moveRel || 0).toFixed(2), tp: p.tpSeq | 0 } });
   }
   const now = performance.now() / 1000;
   if (now - lastPing > 2) { lastPing = now; send({ s: 'ping', c: now }); }

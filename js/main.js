@@ -242,7 +242,7 @@ function interactAhead() {
   interact();
 }
 /** The crosshair: what it's on (a creature, the ground) and where that is. */
-const _aimO = new THREE.Vector3(), _aimD = new THREE.Vector3();
+const _aimO = new THREE.Vector3(), _aimD = new THREE.Vector3(), _aimC = new THREE.Vector3(), _aimS = new THREE.Vector3();
 function aimPoint() {
   ndc.set(0, 0); ray.setFromCamera(ndc, camera);
   _aimO.copy(ray.ray.origin); _aimD.copy(ray.ray.direction);
@@ -250,6 +250,19 @@ function aimPoint() {
   const mobs = V.pickables.filter(h => h.parent && h.userData.unit && h.userData.unit.kind === 'mob' && !h.userData.unit.dead && isVisible(h.parent));
   const hit = ray.intersectObjects(mobs, false).find(h => h.distance > skip * 0.6 && h.distance < 90);
   if (hit) { G.hovered = hit.object.userData.unit; return hit.point.clone(); }
+  // aim assist: a creature whose middle is close to the crosshair counts as aimed at (more so for spells)
+  const p = G.player, near = (p.cls === 'mage' ? 140 : 55) * innerHeight / 1080;
+  let best = null, bd = near;
+  for (const h of mobs) {
+    const u = h.userData.unit, d = Math.hypot(u.pos.x - p.pos.x, u.pos.z - p.pos.z);
+    if (d > (p.cls === 'mage' ? 45 : 8) || d < 1) continue;
+    _aimC.set(u.pos.x, u.pos.y + (u.model ? u.model.height * 0.55 : 1), u.pos.z);
+    _aimS.copy(_aimC).project(camera);
+    if (_aimS.z > 1) continue;
+    const px = Math.hypot(_aimS.x * innerWidth / 2, _aimS.y * innerHeight / 2) * (1 + d / 200); // nearer ones win a tie
+    if (px < bd) { bd = px; best = u; }
+  }
+  if (best) { G.hovered = best; return new THREE.Vector3(best.pos.x, best.pos.y + (best.model ? best.model.height * 0.55 : 1), best.pos.z); }
   G.hovered = null;
   for (let t = skip; t < 90; t += 0.8) {
     const x = _aimO.x + _aimD.x * t, y = _aimO.y + _aimD.y * t, z = _aimO.z + _aimD.z * t;
@@ -282,11 +295,19 @@ const SHOULDER = 0.85; // the camera sits a little to the right, so the crosshai
 function updateCamera(dt) {
   const p = G.player;
   cam.dist += (cam.targetDist - cam.dist) * Math.min(1, dt * 10);
-  camTarget.set(p.pos.x - Math.cos(cam.yaw) * SHOULDER, p.pos.y + 1.75, p.pos.z + Math.sin(cam.yaw) * SHOULDER);
+  // drawing a charged spell (as drawing a bow in Valheim): the camera closes in over the shoulder and
+  // the view narrows a little, then eases back out when you let go
+  const drawing = p.act && p.act.kind === 'cast' && !p.dead;
+  const drawK = drawing ? Math.min(1, (G.t - p.act.t0) / 0.6) : 0;
+  cam.aimK = (cam.aimK || 0) + (drawK - (cam.aimK || 0)) * Math.min(1, dt * (drawing ? 7 : 4));
+  const fov = settings.fov - 9 * cam.aimK;
+  if (Math.abs(camera.fov - fov) > 0.02) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  const shoulder = SHOULDER * (1 + 0.6 * cam.aimK);
+  camTarget.set(p.pos.x - Math.cos(cam.yaw) * shoulder, p.pos.y + 1.75, p.pos.z + Math.sin(cam.yaw) * shoulder);
   // indoors: the house's upper floor and roof hide, and the camera closes in and looks down into the room
   const indoors = setInside(houseAt(p.pos.x, p.pos.z), p.pos.y);
   cam.inK = (cam.inK || 0) + ((indoors ? 1 : 0) - (cam.inK || 0)) * Math.min(1, dt * 5);
-  const pitch = cam.pitch, wantDist = cam.dist; // indoors the camera stays free; the room's walls stop it (cameraBlock)
+  const pitch = cam.pitch, wantDist = cam.dist * (1 - 0.28 * cam.aimK); // indoors the camera stays free; the room's walls stop it (cameraBlock)
   const cp = Math.cos(pitch);
   const dirX = -Math.sin(cam.yaw) * cp, dirZ = -Math.cos(cam.yaw) * cp, dirY = Math.sin(pitch);
   // pull the camera in front of walls and hills between it and the player (snap in, ease back out)
@@ -301,6 +322,9 @@ function updateCamera(dt) {
   if (y < gh) y = gh;
   camera.position.set(x, y, z);
   camera.lookAt(camTarget);
+  // look up a little from your character, so the crosshair sits out toward the horizon (where you'd aim)
+  // and you stand lower in the frame, over the shoulder; looking down from high up, less so
+  camera.rotateX(Math.min(0.22, Math.max(0, cam.pitch) * 0.75) * (1 - Math.max(0, cam.pitch - 0.6) / 0.65));
   camera.position.add(shakeOffset(dt)); // hits and parries jolt it a little (view-combat.js)
 }
 
@@ -410,6 +434,10 @@ function updateFps(rawDt) {
   const fps = fpsFrames / fpsTime, ms = fpsTime / fpsFrames * 1000, r = renderer.info.render;
   fpsEl.innerHTML = `<b style="color:${fps >= 50 ? '#7cf06a' : fps >= 30 ? '#ffd84a' : '#ff5a4a'}">${fps.toFixed(0)} FPS</b> · ${ms.toFixed(1)} ms (worst ${(fpsWorst * 1000).toFixed(0)})<br>`
     + `${Math.round(r.calls / fpsFrames)} draws · ${(r.triangles / fpsFrames / 1000).toFixed(0)}k tris · ${hiQuality ? 'High' : 'Low'} · ${renderer.getPixelRatio().toFixed(2)}x`;
+  if (NET.on) { // online: the connection (ping, how far behind others are drawn, what's coming in)
+    const kb = (NET.stats.bytes - (fpsEl._b || 0)) / 1024 / fpsTime; fpsEl._b = NET.stats.bytes;
+    fpsEl.innerHTML += `<br>ping ${(NET.rtt * 1000).toFixed(0)} ms · others drawn ${(NET.interp * 1000).toFixed(0)} ms behind · jitter ${(NET.jitter * 1000).toFixed(0)} ms · ${kb.toFixed(1)} KB/s · late ${NET.starved}`;
+  }
   fpsFrames = 0; fpsTime = 0; fpsWorst = 0; renderer.info.reset();
 }
 

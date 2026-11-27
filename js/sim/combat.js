@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import {
   G, dealDamage, engage, applyAura, strike, dist2d, turnTo, hasAura, removeAura, heal, weaponDamage, err, setTarget, asPlayer,
 } from './game.js';
-import { emit } from './events.js';
+import { emit, emitLoud } from './events.js';
 import { heightAt, collide, surfaceAt } from './terrain.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -254,9 +254,10 @@ export function inArc(u, list, arcDeg, reach, yaw = u.yaw) {
 }
 function swingHits(u, mv) {
   const hits = inArc(u, foesOf(u), mv.arc, mv.reach);
-  if (!hits.length) { emit('swing', u, mv.swing, false); return; }
+  const say = G.predicting && u === G.player ? emitLoud : emit; // (a client's own swing: its whoosh at once)
+  if (!hits.length) { say('swing', u, mv.swing, false); return; }
   for (const m of hits) hitMob(u, m, mv, hitDamage(u) * mv.dmg * (mv.dmgMul || 1));
-  emit('swing', u, mv.swing, true);
+  say('swing', u, mv.swing, true);
 }
 
 /**
@@ -264,7 +265,12 @@ function swingHits(u, mv) {
  * while staggered, poise, knockback, and the damage itself.
  */
 export function hitMob(src, m, mv, amount, o = {}) {
-  if (m.dead || G.predicting) return;
+  if (m.dead) return;
+  // multiplayer, as in Valheim: what your own swings and skills hit is your browser's call (it sees them
+  // land at once); it tells the server (G.onClaim), which applies them (o.claimed). Shots and blasts fly
+  // on the server, so those stay its own.
+  if (G.predicting) { if (src === G.player && !G.inShot) G.onClaim?.(src, m, mv, amount, o); return; }
+  if (src.remote && !o.claimed && !G.inShot) return;
   if (src.kind === 'player' && src !== G.player) return asPlayer(src, () => hitMob(src, m, mv, amount, o));
   const def = m.def || {};
   let dmg = amount, outcome = 'hit';
@@ -306,6 +312,10 @@ function knock(m, src, d) {
 /** Area damage from an actor (a fireball's blast, a meteor, a thunder clap). */
 export function explode(src, pos, radius, dmg, o = {}) {
   if (G.predicting) return;
+  const was = G.inShot; G.inShot = true;
+  try { explodeNow(src, pos, radius, dmg, o); } finally { G.inShot = was; }
+}
+function explodeNow(src, pos, radius, dmg, o) {
   if (o.fx !== false) emit('fx', 'blast', { pos: pos.clone(), radius, color: o.color ?? (o.school === 'frost' ? 0x9ad8ff : 0xff8a3a) });
   for (const m of foesOf(src)) {
     const d = Math.hypot(m.pos.x - pos.x, m.pos.z - pos.z);
@@ -427,14 +437,14 @@ export function updateShots(dt) {
         const dx = s.pos.x - _p.x, dz = s.pos.z - _p.z, dy = s.pos.y - _p.y;
         if (dx * dx + dz * dz < r * r && Math.abs(dy) < 1.1 * sc + s.size) {
           s.hit.add(u);
-          s.onHit?.(u, s.pos.clone(), s);
+          G.inShot = true; try { s.onHit?.(u, s.pos.clone(), s); } finally { G.inShot = false; }
           emit('impact', s, u);
           if (!s.pierce) { done = true; break; }
         }
       }
-      if (!done && s.pos.y < heightAt(s.pos.x, s.pos.z) - 0.1) { s.onHit?.(null, s.pos.clone(), s); emit('impact', s, null); done = true; }
+      if (!done && s.pos.y < heightAt(s.pos.x, s.pos.z) - 0.1) { G.inShot = true; try { s.onHit?.(null, s.pos.clone(), s); } finally { G.inShot = false; } emit('impact', s, null); done = true; }
     }
-    if (done || G.t - s.born > s.life) { if (!done) { s.onHit?.(null, s.pos.clone(), s); emit('impact', s, null); } G.projectiles.splice(i, 1); }
+    if (done || G.t - s.born > s.life) { if (!done) { G.inShot = true; try { s.onHit?.(null, s.pos.clone(), s); } finally { G.inShot = false; } emit('impact', s, null); } G.projectiles.splice(i, 1); }
   }
 }
 

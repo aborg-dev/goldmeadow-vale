@@ -31,7 +31,8 @@ import { onPlayerChat, interactBot } from '../js/sim/bots.js';
 import { onAny } from '../js/sim/events.js';
 import { EVENTS, eventStatus, startWorldEvent } from '../js/sim/worldevents.js';
 import { CLASSES } from '../js/sim/data.js';
-import { PROTOCOL, TICK, SNAP_EVERY, registerData, enc, SKIP, PICK, OWNER_ONLY, FAR_PLAYER, audienceOf, placeOf } from '../js/net/wire.js';
+import { hitMob } from '../js/sim/combat.js';
+import { PROTOCOL, TICK, SNAP_EVERY, registerData, enc, dec, SKIP, PICK, OWNER_ONLY, FAR_PLAYER, audienceOf, placeOf } from '../js/net/wire.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2), opt = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv.splice(i, 2)[1] : undefined; };
@@ -153,6 +154,7 @@ function onMessage(ws, raw) {
     for (const k of ['fwd', 'strafe', 'autorun', 'sprint', 'block', 'camYaw', 'aimYaw', 'aimPitch']) cur[k] = i[k];
     cur.aimPoint = i.aimPoint ? new (p.pos.constructor)(i.aimPoint[0], i.aimPoint[1], i.aimPoint[2]) : null;
     if (msg.me && validMove(p, msg.me)) cur.me = msg.me;
+    if (Array.isArray(msg.c)) for (const cl of msg.c.slice(0, 8)) claim(c, cl);
     if (msg.lag != null || msg.rtt != null) p.netLag = Math.max(0.05, Math.min(0.5, msg.lag ?? msg.rtt + 0.1)); // (how late they see things: hits on them wait that long)
   } else if (msg.s === 'rpc') {
     const fn = RPC[msg.n];
@@ -162,6 +164,20 @@ function onMessage(ws, raw) {
     if (args.some(a => a === undefined)) return;
     try { asPlayer(p, () => fn(...args)); } catch (e) { log('rpc', msg.n, 'failed:', e.message); }
   }
+}
+/**
+ * A client says its swing or skill hit something (it decides, as in Valheim: it saw it land). Believe it
+ * if it's plausible: the creature is there, near enough, not too often, and the damage is sane.
+ */
+function claim(c, cl) {
+  const p = c.p, m = ents.get(cl && cl.e);
+  c.claimBudget = Math.min(24, (c.claimBudget ?? 24));
+  if (!m || m.kind !== 'mob' || m.dead || m.state === 'evade' || p.dead || c.claimBudget < 1) return;
+  if (Math.hypot(m.pos.x - p.pos.x, m.pos.z - p.pos.z) > 9 + (m.radius || 0.6) + p.netLag * 8) return;
+  c.claimBudget--;
+  const amount = Math.max(0, Math.min(+cl.a || 0, 60 + p.level * 30));
+  const mv = dec(cl.mv, ents) || {}, o = dec(cl.o, ents) || {};
+  try { asPlayer(p, () => hitMob(p, m, mv, amount, { ...o, claimed: true })); } catch (e) { log('claim failed:', e.message); }
 }
 /** A client says where it is: believe it, unless it's moved impossibly far since the last step. */
 function validMove(p, me) {
@@ -196,7 +212,7 @@ function step() {
   try { updateGame(TICK, BLANK); } catch (e) { log('tick failed:', e.stack); }
   simMs += performance.now() - ts;
   for (const p of G.players) { for (const k of EDGES) p.input[k] = false; p.input.skill = null; }
-  for (const c of clients) c.rpcBudget = Math.min(20, c.rpcBudget + 0.5);
+  for (const c of clients) { c.rpcBudget = Math.min(20, c.rpcBudget + 0.5); c.claimBudget = Math.min(24, (c.claimBudget ?? 24) + 0.6); }
   // route this step's events
   for (const ev of pending) {
     for (const c of clients) {
