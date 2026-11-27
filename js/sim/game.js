@@ -846,6 +846,13 @@ export function takeLoot(i) {
   else emit('lootWindow', m);
 }
 
+/** Everything left on the corpse you're looting (as much as fits). */
+export function takeAllLoot() {
+  if (viaServer('takeAllLoot', arguments)) return;
+  const m = G.loot; if (!m || !m.loot) return;
+  while (m.loot && m.loot.items.length) { const n = m.loot.items.length; takeLoot(0); if (m.loot && m.loot.items.length === n) break; }
+}
+
 function addItemTo(p, id, n = 1) {
   const it = ITEMS[id]; const max = it.stack || 1;
   // check space first

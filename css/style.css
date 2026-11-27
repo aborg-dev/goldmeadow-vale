@@ -308,6 +308,10 @@ body.aiming #crosshair { display: block; }
 .plate.escort .pn { color: #6f6; } .plate.escort .pbar { width: 80px; }
 .plate.escort .pfill { background: linear-gradient(180deg, #7cf06a, #2fb52a 50%, #137a12); }
 .plate.bot .pfill { background: linear-gradient(180deg, #7cf06a, #2fb52a 50%, #137a12); }
+.kbd { display: inline-block; min-width: 16px; padding: 0 4px; margin-right: 6px; border-radius: 3px; font: 600 11px/16px var(--ui-font, sans-serif); text-align: center;
+  color: #1a1206; background: linear-gradient(180deg, #f4dc98, #c9a24a); box-shadow: 0 1px 0 #6a4a14; vertical-align: 1px; }
+.vItem .kbd, .lootItem .kbd, .reward .kbd { position: absolute; margin: 0; left: 2px; top: 2px; z-index: 2; }
+.vItem, .lootItem, .reward { position: relative; }
 #onlineBox { display: block; margin: 10px auto 0; color: #bfe8c8; font-size: 14px; cursor: pointer; user-select: none; }
 #onlineBox input { vertical-align: middle; accent-color: #5aff8a; }
 #serverPass { margin: 8px auto 0; font-size: 15px; padding: 7px 12px; }

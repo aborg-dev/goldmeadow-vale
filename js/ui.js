@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { ABILITIES, CLASSES, ITEMS, QUALITY, QUESTS, NPCS, SLOTS, SLOT_NAMES, XP_TABLE, MAX_LEVEL, REGIONS, ZONE_NAME, LANDMARKS, CITY, CITY_AREAS, SPAWNS, OBJECT_SPAWNS, QUEST_DROPS } from './sim/data.js';
 import {
-  G, useAbility, costOf, useBagItem, sellItem, unequip, canEquip, buyItem, sellJunk, takeLoot, acceptQuest, turnInQuest, abandonQuest,
+  G, useAbility, costOf, useBagItem, sellItem, unequip, canEquip, buyItem, sellJunk, takeLoot, takeAllLoot, acceptQuest, turnInQuest, abandonQuest,
   questStatus, objProgress, questComplete, npcQuests, releaseSpirit, bagCount, destroyItem, mobXP,
 } from './sim/game.js';
 import { world } from './world.js';
@@ -832,6 +832,7 @@ function renderNpc() {
       if (o.dataset.v) npcView = 'vendor'; else { npcView = 'quest'; npcQuest = o.dataset.q; rewardChoice = 0; }
       renderNpc();
     });
+    keyHints($('npcWin'));
   } else if (npcView === 'quest') {
     const qid = npcQuest, q = QUESTS[qid], st = questStatus(qid);
     let h = `<h3>${esc(q.name)}</h3>`;
@@ -853,9 +854,10 @@ function renderNpc() {
     el.innerHTML = h;
     bindRewardTips(el);
     el.querySelectorAll('.reward').forEach(r => r.onclick = () => { rewardChoice = +r.dataset.idx; sfx('click'); renderNpc(); });
-    const acc = $('npcAccept'); if (acc) acc.onclick = () => { acceptQuest(qid); afterQuestAction(); };
-    const cmp = $('npcComplete'); if (cmp) cmp.onclick = () => { turnInQuest(qid, rewardChoice); afterQuestAction(); };
+    const acc = $('npcAccept'); if (acc) acc.onclick = () => { acceptQuest(qid); afterQuestAction(qid); };
+    const cmp = $('npcComplete'); if (cmp) cmp.onclick = () => { turnInQuest(qid, rewardChoice); afterQuestAction(qid); };
     const back = $('npcBack'); if (back) back.onclick = () => { npcView = 'main'; renderNpc(); };
+    keyHints($('npcWin'));
   } else if (npcView === 'vendor') {
     let h = `<div class="tt-dim">Right-click items in your bags to sell them.</div><div class="vendor">`;
     for (const id of n.def.vendor) {
@@ -868,11 +870,12 @@ function renderNpc() {
     $('vJunk').onclick = () => sellJunk();
     $('npcBack').onclick = () => { npcView = 'main'; renderNpc(); };
     if ($('bagWin').style.display !== 'block') toggleWindow('bagWin', true);
+    keyHints($('npcWin'));
   }
 }
-function afterQuestAction() {
+function afterQuestAction(qid) {
   const n = G.npcOpen;
-  const list = npcQuests(n.npcId).filter(x => x.st !== 'active');
+  const list = npcQuests(n.npcId).filter(x => x.st !== 'active' && x.qid !== qid); // (online, this one's change is still on its way)
   if (list.length) { npcView = 'main'; renderNpc(); } else toggleWindow('npcWin', false);
 }
 
@@ -949,10 +952,37 @@ export function openLoot(m) {
     el.appendChild(d);
   });
   toggleWindow('lootWin', true);
+  keyHints($('lootWin'));
 }
 export function closeLoot() { $('lootWin').style.display = 'none'; hideTip(); }
 
-export function showDeath(show) { $('deathWin').style.display = show ? 'block' : 'none'; }
+export function showDeath(show) { $('deathWin').style.display = show ? 'block' : 'none'; if (show) keyHints($('deathWin')); }
+
+// ---------------- keyboard: the open dialogue's choices and buttons ----------------
+// 1-9 pick the choices (loot, a conversation's options, quest rewards, a vendor's goods); E, Enter or
+// Space presses the main button (Take All, Accept, Complete, Release Spirit); Q or Backspace goes back.
+const shown = (id) => $(id) && $(id).style.display === 'block';
+function dialogue() { return shown('deathWin') ? $('deathWin') : shown('lootWin') ? $('lootWin') : shown('npcWin') ? $('npcWin') : null; }
+const CHOICES = '.lootItem, .npcOpt, .reward, .vItem';
+const MAIN = '#lootAll, #npcAccept, #npcComplete, #btnRelease';
+const BACK = '#npcBack';
+/** Put the key badges on a dialogue's choices and buttons. */
+export function keyHints(w) {
+  if (!w) return;
+  w.querySelectorAll('.kbd').forEach(k => k.remove());
+  const badge = (el, key) => { const k = document.createElement('span'); k.className = 'kbd'; k.textContent = key; el.prepend(k); };
+  [...w.querySelectorAll(CHOICES)].slice(0, 9).forEach((el, i) => badge(el, String(i + 1)));
+  w.querySelectorAll(MAIN).forEach(el => badge(el, 'E'));
+  const back = w.querySelector(BACK); if (back) badge(back, 'Q');
+}
+/** A key while a dialogue is open: true if it did something there. */
+export function dialogueKey(k) {
+  const w = dialogue(); if (!w) return false;
+  if (k >= '1' && k <= '9') { const el = [...w.querySelectorAll(CHOICES)][+k - 1]; if (el) { el.click(); return true; } return false; }
+  if (k === 'e' || k === 'enter' || k === ' ') { const b = w.querySelector(MAIN); if (b) { b.click(); return true; } return false; }
+  if (k === 'q' || k === 'backspace') { const b = w.querySelector(BACK); if (b) { b.click(); return true; } return false; }
+  return false;
+}
 
 // ---------------- per-frame ----------------
 let mmTimer = 0;
@@ -1024,7 +1054,7 @@ export function initUI() {
   $('btnRelease').onclick = () => releaseSpirit();
   document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => toggleWindow(b.dataset.close, false));
   document.querySelectorAll('[data-toggle]').forEach(b => b.onclick = () => toggleWindow(b.dataset.toggle));
-  $('lootAll').onclick = () => { const m = G.loot; if (!m || !m.loot) return; while (m.loot && m.loot.items.length) { const n = m.loot.items.length; takeLoot(0); if (m.loot && m.loot.items.length === n) break; } };
+  $('lootAll').onclick = () => { hideTip(); takeAllLoot(); };
   $('pRes').className = 'fill ' + (G.player.cls === 'mage' ? 'res-mana' : 'res-stam');
   const [pg, pc] = portraitFor(G.player); $('pIcon').innerHTML = svgIcon(pg, pc);
   buildActionBar();

@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
   G, createPlayer, spawnWorldUnits, updateGame, removeUnit, startEvade, asPlayer, setTarget, dealDamage,
-  useAbility, useBagItem, sellItem, unequip, buyItem, sellJunk, takeLoot, acceptQuest, turnInQuest, abandonQuest,
+  useAbility, useBagItem, sellItem, unequip, buyItem, sellJunk, takeLoot, takeAllLoot, acceptQuest, turnInQuest, abandonQuest,
   releaseSpirit, destroyItem, openLoot, startCollect, interruptCast,
 } from '../js/sim/game.js';
 import { startCraft, train } from '../js/sim/crafting.js';
@@ -98,7 +98,7 @@ const BLANK = { fwd: 0, strafe: 0 };
 const EDGES = ['attack', 'attackUp', 'heavy', 'dodge', 'jump'];
 
 const RPC = {
-  useAbility, useBagItem, sellItem, unequip, buyItem, sellJunk, takeLoot, acceptQuest, turnInQuest, abandonQuest,
+  useAbility, useBagItem, sellItem, unequip, buyItem, sellJunk, takeLoot, takeAllLoot, acceptQuest, turnInQuest, abandonQuest,
   releaseSpirit, destroyItem, openLoot, startCollect, interruptCast, startCraft, train, interactCitizen, onPlayerChat, interactBot,
   setTarget,
 };

@@ -136,6 +136,8 @@ addEventListener('keydown', (e) => {
   }
   if (k === 'tab') { e.preventDefault(); return; }
   if (k === 'alt') { e.preventDefault(); unlockMouse(); return; }
+  // an open dialogue (loot, a conversation, the death screen) takes its keys first: 1-9, E, Q
+  if (!e.repeat && UI.dialogueKey(k)) { e.preventDefault(); return; }
   if (e.repeat && !'wasd '.includes(k)) return;
   keys.add(k);
   // Space jumps; with the shield (or ward) up it rolls, as in Valheim
