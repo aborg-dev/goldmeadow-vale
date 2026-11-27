@@ -31,18 +31,20 @@ import { onPlayerChat, interactBot } from '../js/sim/bots.js';
 import { onAny } from '../js/sim/events.js';
 import { EVENTS, eventStatus, startWorldEvent } from '../js/sim/worldevents.js';
 import { CLASSES } from '../js/sim/data.js';
-import { PROTOCOL, TICK, SNAP_EVERY, registerData, enc, SKIP, audienceOf, placeOf } from '../js/net/wire.js';
+import { PROTOCOL, TICK, SNAP_EVERY, registerData, enc, SKIP, PICK, OWNER_ONLY, FAR_PLAYER, audienceOf, placeOf } from '../js/net/wire.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2), opt = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv.splice(i, 2)[1] : undefined; };
 const PASSWORD = opt('--password') ?? process.env.GAME_PASSWORD ?? (() => { try { return fs.readFileSync(path.join(ROOT, 'server', 'password.txt'), 'utf8').trim(); } catch (e) { return ''; } })();
 const PORT = +(argv[0] || process.env.PORT || 8080);
-const MAX_PLAYERS = 8;
+const MAX_PLAYERS = +(process.env.MAX_PLAYERS || 8);
 const NEAR = 220; // events further than this from a player aren't sent to them
 const SEE = 180;  // nor changes to things further than this (they catch up when the player comes near)
 const SEE_TOWNSFOLK = 90; // (the city's people are many, and only matter close up)
+const NEAR_LOD = 60;      // beyond this, things are updated a third as often (5 a second)
 const PROF = process.env.NETPROF ? {} : null; // NETPROF=1: which fields cost the most bandwidth
 if (PROF) process.on('SIGTERM', () => { console.log(Object.entries(PROF).sort((a, b) => b[1] - a[1]).slice(0, 40).map(([k, v]) => k + ' ' + (v / 1024).toFixed(0) + 'K').join('\n')); process.exit(0); });
+process.on('SIGINT', () => { log('stopping'); process.exit(0); }); // (Ctrl+C: a clean exit)
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // ---------------------------------------------------------------- the world
@@ -59,7 +61,9 @@ function fieldsOf(u) {
   const out = {};
   for (const k of Object.keys(u)) {
     if (SKIP.has(k)) continue;
-    const e = enc(u[k], ids, 1);
+    let v = u[k];
+    if (PICK[k] && v && typeof v === 'object') { const o = {}; for (const pk of PICK[k]) if (v[pk] !== undefined) o[pk] = v[pk]; v = o; }
+    const e = enc(v, ids, 1);
     if (e === undefined) continue;
     const j = JSON.stringify(e);
     if (j.length > 4000) { if (!tooBig.has(k)) { tooBig.add(k); log(`not sending ${u.kind}.${k}: ${j.length} bytes (add it to SKIP in js/net/wire.js if the browser doesn't need it)`); } continue; }
@@ -176,7 +180,7 @@ function sendLater(c, msg) {
 const send = (ws, o) => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); };
 
 // ---------------------------------------------------------------- the loop
-let tick = 0, acc = 0, lastT = performance.now(), lastWorld = 0, stepMs = 0, steps = 0;
+let tick = 0, acc = 0, lastT = performance.now(), lastWorld = 0, stepMs = 0, steps = 0, simMs = 0;
 function worldStatus() {
   return EVENTS.map(ev => {
     const c = ev.focus();
@@ -188,7 +192,9 @@ function withTiers(ev) { const st = eventStatus(ev); return st && { ...st, tiers
 function step() {
   for (const c of clients) c.pending ||= [];
   for (const p of G.players) p.input ||= { ...BLANK };
+  const ts = performance.now();
   try { updateGame(TICK, BLANK); } catch (e) { log('tick failed:', e.stack); }
+  simMs += performance.now() - ts;
   for (const p of G.players) { for (const k of EDGES) p.input[k] = false; p.input.skill = null; }
   for (const c of clients) c.rpcBudget = Math.min(20, c.rpcBudget + 0.5);
   // route this step's events
@@ -205,6 +211,15 @@ function step() {
     }
   }
   pending = [];
+  // between snapshots, what's about a player (their hits, their messages) goes to them right away
+  if ((tick + 1) % SNAP_EVERY) for (const c of clients) {
+    if (!c.pending.length || c.ws.bufferedAmount > 96 * 1024) continue;
+    const me = `{"$e":${ids.get(c.p)}}`, now = [], later = [];
+    for (const e of c.pending) (e.startsWith('["float"') || e.startsWith('["chat"') || e.startsWith('["hitstop"') || e.startsWith('["error"') || e.startsWith('["refresh"') || e.startsWith('["castbar"') || e.includes(me) && !e.startsWith('["spawn"') && !e.startsWith('["projectile"') && !e.startsWith('["despawn"') && !e.startsWith('["death"') ? now : later).push(e);
+    if (!now.length) continue;
+    c.pending = later;
+    sendLater(c, `{"s":"ev","t":${G.t},"ev":[${now.join(',')}]}`);
+  }
   // projectiles that have landed
   for (const id of shots) { const u = ents.get(id); if (!u || !G.projectiles.includes(u)) { shots.delete(id); if (u) { ids.delete(u); ents.delete(id); gone.push(id); } } }
   if (++tick % SNAP_EVERY) return;
@@ -219,13 +234,21 @@ function step() {
     if (c.ws.bufferedAmount > 96 * 1024) { c.held = (c.held || 0) + 1; continue; }
     const e = [];
     const px = c.p.pos.x, pz = c.p.pos.z;
+    const snapNo = tick / SNAP_EVERY;
     for (const [id, u] of ents) {
-      const see = u.kind === 'citizen' ? SEE_TOWNSFOLK : SEE;
-      if (u.pos && u.kind !== 'player' && (Math.abs(u.pos.x - px) > see || Math.abs(u.pos.z - pz) > see || Math.hypot(u.pos.x - px, u.pos.z - pz) > see)) continue;
+      const see = u.kind === 'citizen' ? SEE_TOWNSFOLK : SEE, other = u.kind === 'player' && u !== c.p;
+      const dist = u.pos ? Math.hypot(u.pos.x - px, u.pos.z - pz) : 0;
+      let only = null;
+      if (other) { if (dist > SEE) { if (snapNo % 8) continue; only = FAR_PLAYER; } }   // a far player: their dot on the map
+      else if (u.kind !== 'player' && u.pos && dist > see) continue;                    // too far to matter
+      if (dist > NEAR_LOD && u.kind !== 'player' && (snapNo + id) % 3) continue;      // far-ish: a third as often
       const f = fields(id, u);
       let have = c.cache.get(id); if (!have) { have = {}; c.cache.set(id, have); }
       let d = null;
-      for (const k in f) if (have[k] !== f[k]) { (d ||= {})[k] = f[k]; have[k] = f[k]; }
+      for (const k in f) {
+        if (other && (OWNER_ONLY.has(k) || only && !only.has(k))) continue;
+        if (have[k] !== f[k]) { (d ||= {})[k] = f[k]; have[k] = f[k]; }
+      }
       for (const k in have) if (!(k in f)) { (d ||= {})[k] = '{"$x":1}'; delete have[k]; }
       if (d && PROF) for (const k in d) if (d[k].length > 800 && !PROF['BIG ' + k]) { PROF['BIG ' + k] = d[k].length; log('big field', ents.get(id)?.kind, k, d[k].length, d[k].slice(0, 120)); }
       if (d && PROF) for (const k in d) { const u = ents.get(id); const key = (u && u.kind || '?') + '.' + k; PROF[key] = (PROF[key] || 0) + d[k].length + k.length + 4; }
@@ -245,8 +268,10 @@ setInterval(() => {
 }, 1000 * TICK / 2);
 setInterval(() => {
   if (!clients.size) { stepMs = steps = 0; return; }
-  log(`${clients.size} playing; a step takes ${(stepMs / Math.max(1, steps)).toFixed(1)} ms; sending ${[...clients].map(c => `${c.p.name} ${((c.bytes || 0) / 10240).toFixed(1)} KB/s`).join(', ')}`);
-  for (const c of clients) c.bytes = 0; stepMs = steps = 0;
+  // what goes over the wire (compressed), and in brackets before compression
+  const wire = (c) => { const w = c.ws._socket ? c.ws._socket.bytesWritten : 0, d = w - (c.wire || 0); c.wire = w; return d; };
+  log(`${clients.size} playing; a step takes ${(stepMs / Math.max(1, steps)).toFixed(1)} ms (world ${(simMs / Math.max(1, steps)).toFixed(1)}); sending ${[...clients].map(c => `${c.p.name} ${(wire(c) / 10240).toFixed(1)} KB/s (${((c.bytes || 0) / 10240).toFixed(0)})`).join(', ')}`);
+  for (const c of clients) c.bytes = 0; stepMs = steps = simMs = 0;
 }, 10000);
 
 // ---------------------------------------------------------------- files and the socket
@@ -262,7 +287,8 @@ const server = http.createServer((req, res) => {
     fs.createReadStream(file).pipe(res);
   });
 });
-const wss = new WebSocketServer({ server, path: '/net', maxPayload: 64 * 1024 });
+// messages are compressed (the browser agrees to it on its own): JSON shrinks to a fraction
+const wss = new WebSocketServer({ server, path: '/net', maxPayload: 64 * 1024, perMessageDeflate: { threshold: 256, zlibDeflateOptions: { level: 3 }, serverNoContextTakeover: false, clientNoContextTakeover: true } });
 wss.on('connection', (ws) => {
   ws.on('message', (raw) => onMessage(ws, raw));
   ws.on('close', () => { if (ws.client) leave(ws.client); });

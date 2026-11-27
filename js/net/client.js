@@ -21,9 +21,10 @@ const MINE = new Set(['winded', 'pos', 'yaw', 'vy', 'onGround', 'swimming', 'mov
   'iframeUntil', 'iframeFrom', 'combo', 'lastLightEnd', 'attackStart', 'attackKind', 'attackLen', 'knock', 'tpSeq', 'lastStam']);
 const LISTS = { mob: 'mobs', npc: 'npcs', bot: 'bots', object: 'objects', node: 'nodes', citizen: 'citizens', player: 'players' };
 
-export const NET = { on: false, ws: null, you: null, rtt: 0.1, status: 'offline', name: '', interp: 0.12, jitter: 0, starved: 0 };
+export const NET = { on: false, ws: null, you: null, rtt: 0.1, status: 'offline', name: '', interp: 0.12, jitter: 0, starved: 0,
+  stats: { bytes: 0, msgs: 0, frames: 0, ms: 0, maxMs: 0, welcome: 0, joinMs: 0 } }; // (for tests: what the connection costs)
 const ents = new Map(); // id -> entity
-let snaps = [], newest = 0, offset = null, sendT = 0, edges = {}, serverPos = new THREE.Vector3(), lastPing = 0;
+let lastBlock = false, snaps = [], newest = 0, offset = null, sendT = 0, edges = {}, serverPos = new THREE.Vector3(), lastPing = 0;
 
 /** The address of the game server this page came from, if it came from one. */
 export async function findServer() {
@@ -44,10 +45,14 @@ export function connect(save, url = defaultUrl(), password = '') {
     ws.onopen = () => ws.send(JSON.stringify({ s: 'join', v: PROTOCOL, save, password }));
     ws.onerror = () => reject(new Error('Could not reach the server'));
     ws.onclose = () => { NET.status = 'offline'; if (NET.on) { emit('chat', 'Disconnected from the server.', 'sys'); emit('bigText', 'Disconnected', 'fail'); } NET.on = false; };
+    const t0 = performance.now();
     ws.onmessage = (e) => {
+      NET.stats.bytes += e.data.length; NET.stats.msgs++;
       const m = JSON.parse(e.data);
+      if (m.s === 'welcome') { NET.stats.welcome = e.data.length; NET.stats.joinMs = performance.now() - t0; }
       if (m.s === 'welcome') { welcome(m); NET.status = 'online'; resolve(G.player); }
-      else if (m.s === 'snap') { clock(m.t); track(m); snaps.push(m); newest = m.t; }
+      else if (m.s === 'snap') { clock(m.t); track(m); now(m); snaps.push(m); newest = m.t; }
+      else if (m.s === 'ev') { for (const ev of m.ev) { try { emit(ev[0], ...ev.slice(1).map(a => dec(a, ents))); } catch (err) { console.warn('net event', ev[0], err); } } } // (about you: at once)
       else if (m.s === 'pong') { const r = performance.now() / 1000 - m.c; NET.rtt = NET.rtt * 0.7 + r * 0.3; }
       else if (m.s === 'full') reject(new Error('The server is full'));
       else if (m.s === 'error') { reject(new Error(m.text)); ws.close(); }
@@ -120,6 +125,24 @@ function track(m) {
   }
 }
 
+// what's about you shows the moment it arrives, not after the smoothing delay: your damage numbers,
+// messages, the hit you landed (its sound, the pause, the flinch), the blow that landed on you
+const PERSONAL = new Set(['float', 'chat', 'refresh', 'castbar', 'lootWindow', 'error', 'hitstop', 'toast', 'bigText', 'deathScreen', 'talk', 'openNpc', 'levelup']);
+const ABOUT = new Set(['hit', 'strike', 'swing', 'impact', 'parry', 'stagger', 'skill']);
+const mentions = (args, id) => args.some(a => a && a.$e === id || a && a.src && a.src.$e === id);
+function now(m) {
+  const me = G.player; if (!me) return;
+  // your own state first (it isn't smoothed), and the loot of any corpse you're opening
+  const mine = m.e.find(([id]) => id === NET.you); if (mine) { applyFields(me, mine[1], m.t); mine.done = true; }
+  for (const ev of m.ev) {
+    const [type, ...args] = ev;
+    if (!(PERSONAL.has(type) || ABOUT.has(type) && mentions(args, NET.you))) continue;
+    if (type === 'lootWindow' && args[0] && args[0].$e != null) { const row = m.e.find(([id]) => id === args[0].$e); const u = ents.get(args[0].$e); if (row && u && row[1].loots !== undefined) u.loots = dec(row[1].loots, ents); }
+    ev.done = true;
+    try { emit(type, ...args.map(a => dec(a, ents))); } catch (e) { console.warn('net event', type, e); }
+  }
+}
+
 /** Copy a snapshot's fields onto an entity (t: the snapshot's time, for smoothing positions). */
 function applyFields(u, f, t, fresh = false) {
   const mine = u === G.player && !fresh;
@@ -157,6 +180,10 @@ const renderTime = () => performance.now() / 1000 + offset - NET.interp;
 /** Instead of updateGame(): play the server's snapshots, smooth everyone, move your own player. */
 export function netFrame(dt, input) {
   if (!NET.on && !snaps.length) return;
+  const t0 = performance.now();
+  try { frame(dt, input); } finally { const ms = performance.now() - t0; NET.stats.frames++; NET.stats.ms += ms; if (ms > NET.stats.maxMs) NET.stats.maxMs = ms; }
+}
+function frame(dt, input) {
   // the clock runs a little fast or slow to drift onto the render time, never jumping (or going back)
   const rt = renderTime(), err = rt - G.t;
   G.t += Math.abs(err) > 1 ? err : dt * Math.max(0.75, Math.min(1.3, 1 + err * 2));
@@ -171,7 +198,10 @@ export function netFrame(dt, input) {
   for (const k of ['attack', 'attackUp', 'heavy', 'dodge', 'jump']) if (input[k]) edges[k] = true;
   if (input.skill) edges.skill = input.skill;
   sendT += dt;
-  if (sendT >= SEND_EVERY) {
+  // a press (attack, roll, a block raised or lowered) goes at once; walking can wait for the next send
+  const pressed = input.attack || input.attackUp || input.heavy || input.dodge || input.jump || input.skill || !!input.block !== lastBlock;
+  lastBlock = !!input.block;
+  if (sendT >= SEND_EVERY || pressed) {
     sendT = 0;
     const i = { fwd: input.fwd, strafe: input.strafe, autorun: input.autorun, sprint: input.sprint, block: input.block, camYaw: input.camYaw, aimYaw: input.aimYaw, aimPitch: input.aimPitch,
       aimPoint: input.aimPoint ? [+input.aimPoint.x.toFixed(2), +input.aimPoint.y.toFixed(2), +input.aimPoint.z.toFixed(2)] : null, ...edges };
@@ -186,8 +216,9 @@ function play(s) {
   G.dayTime = s.d;
   // new arrivals first, so the changes and events below can refer to them
   for (const ev of s.ev) if ((ev[0] === 'spawn' || ev[0] === 'projectile') && ev[1] && ev[1].$new != null) create(ev[1].$new, ev[1].f, false);
-  for (const [id, f] of s.e) { const u = ents.get(id); if (u) applyFields(u, f, s.t); }
+  for (const row of s.e) { if (row.done) continue; const u = ents.get(row[0]); if (u) applyFields(u, row[1], s.t); }
   for (const ev of s.ev) {
+    if (ev.done) continue;
     const [type, ...args] = ev;
     try {
       if (type === 'spawn' || type === 'projectile') { const u = ents.get(args[0].$new); if (u && !u._announced) { u._announced = true; emit(type, u); } continue; }

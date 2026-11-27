@@ -40,8 +40,15 @@ export const SKIP = new Set([
   'nextCheck', 'sayAt', 'questMarker',
   // a world event's own state (big, and different every step), and the bots' and townsfolk's working notes
   'ev', 'event', 'speed', 'wait', 'lastPos', 'stuckCheck', 'readMove', 'routeGoal', 'nextAttack', 'helpCd', 'tagAng', 'tagSp', 'loopI',
-  'node', 'poiseAt', 'specialAt', 'nextSwing', 'combatStart',
+  'node', 'poiseAt', 'specialAt', 'nextSwing', 'combatStart', 'lastCombat', 'lastManaSpend', 'lastStam',
 ]);
+/** Of these objects, only the parts the browser uses (a creature's AI: what it's doing, for its animation and telegraphs). */
+export const PICK = { ai: ['phase', 't0', 'until', 'move', 'at', 'target', 'spots'] };
+/** A player's own business: sent to them, not to everyone else. */
+export const OWNER_ONLY = new Set(['bag', 'quests', 'done', 'money', 'xp', 'prof', 'cds', 'potionCd', 'stats', 'res', 'maxRes', 'stam', 'maxStam',
+  'equip', 'inCombat', 'gcdEnd', 'charging', 'autoAttack', 'combo', 'lastLightEnd', 'winded', 'tpSeq', 'knock', 'iframeUntil', 'iframeFrom', 'blockStart', 'vy']);
+/** What everyone sees of a player far away (the minimap's dot, their name): a couple of times a second. */
+export const FAR_PLAYER = new Set(['pos', 'yaw', 'dead', 'hp', 'maxHp', 'level', 'name', 'cls', 'title', 'hidden']);
 /** Numbers are sent to 1/100 (and positions to the centimetre): finer changes aren't worth a message. */
 
 // ---------------------------------------------------------------- encode / decode
