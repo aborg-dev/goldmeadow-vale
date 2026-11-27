@@ -17,7 +17,7 @@ on('deathScreen', (show) => { if (show) setTimeout(() => game.releaseSpirit(), 2
 
 const save = { name, cls, level: +(process.env.LEVEL || 4) };
 if (sx) save.pos = [+sx, +sz];
-const p = await connect(save, url);
+const p = await connect(save, url, process.env.PASS || '');
 console.log(`${name}: joined as id ${NET.you}; ${G.units.length} units, ${G.mobs.length} mobs, ${G.players.length} players, ${G.nodes.length} nodes`);
 const brain = makeBrain(game, { skill: +(process.env.SKILL ?? 0.6) });
 const input = {};

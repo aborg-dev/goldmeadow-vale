@@ -34,12 +34,12 @@ export async function findServer() {
 }
 
 /** Connect and join with this character. Resolves when the world has arrived. */
-export function connect(save, url = defaultUrl()) {
+export function connect(save, url = defaultUrl(), password = '') {
   registerData();
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url);
     NET.ws = ws; NET.status = 'connecting';
-    ws.onopen = () => ws.send(JSON.stringify({ s: 'join', v: PROTOCOL, save }));
+    ws.onopen = () => ws.send(JSON.stringify({ s: 'join', v: PROTOCOL, save, password }));
     ws.onerror = () => reject(new Error('Could not reach the server'));
     ws.onclose = () => { NET.status = 'offline'; if (NET.on) { emit('chat', 'Disconnected from the server.', 'sys'); emit('bigText', 'Disconnected', 'fail'); } NET.on = false; };
     ws.onmessage = (e) => {
@@ -48,7 +48,7 @@ export function connect(save, url = defaultUrl()) {
       else if (m.s === 'snap') { clock(m.t); snaps.push(m); }
       else if (m.s === 'pong') { const r = performance.now() / 1000 - m.c; NET.rtt = NET.rtt * 0.7 + r * 0.3; }
       else if (m.s === 'full') reject(new Error('The server is full'));
-      else if (m.s === 'error') reject(new Error(m.text));
+      else if (m.s === 'error') { reject(new Error(m.text)); ws.close(); }
     };
   });
 }

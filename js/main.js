@@ -310,7 +310,7 @@ function setupCreate() {
     const c = CLASSES[id];
     const d = document.createElement('div');
     d.className = 'classCard' + (id === chosenClass ? ' sel' : '');
-    d.innerHTML = `<div class="ccIcon">${svgIcon(id === 'warrior' ? 'swords' : 'staff', c.color, 56)}</div><div class="ccName" style="color:${c.color}">${c.name}</div><div class="ccDesc">${c.desc}</div><div class="ccRes">Resource: ${c.resource === 'rage' ? '<span style="color:#e33">Rage</span>' : '<span style="color:#4af">Mana</span>'}</div>`;
+    d.innerHTML = `<div class="ccIcon">${svgIcon(id === 'warrior' ? 'swords' : 'staff', c.color, 56)}</div><div class="ccName" style="color:${c.color}">${c.name}</div><div class="ccDesc">${c.desc}</div><div class="ccRes">Resource: ${c.resource === 'mana' ? '<span style="color:#4af">Mana</span>' : '<span style="color:#e8c24a">Stamina</span>'}</div>`;
     d.onclick = () => { chosenClass = id; setupCreate(); };
     cards.appendChild(d);
   }
@@ -335,7 +335,13 @@ let serverInfo = null;
 findServer().then((info) => {
   serverInfo = info; if (!info) return;
   $('onlineBox').style.display = 'block';
-  $('onlineText').textContent = `Play online: join this server's world (${info.players.length ? info.players.length + ' playing: ' + info.players.join(', ') : 'nobody else there yet'})`;
+  $('onlineText').textContent = `Play online: join this server's world (${info.count ? info.count + ' playing' + (info.players.length ? ': ' + info.players.join(', ') : '') : 'nobody else there yet'})`;
+  if (info.password) {
+    const pw = $('serverPass'); pw.style.display = 'block';
+    try { pw.value = localStorage.getItem('goldmeadow_server_pass') || ''; } catch (e) { /* storage blocked */ }
+    $('onlineToggle').onchange = () => { pw.style.display = $('onlineToggle').checked ? 'block' : 'none'; };
+    pw.addEventListener('keydown', (e) => e.stopPropagation()); // (typing it doesn't move you)
+  }
   document.querySelector('#createScreen .credits').textContent = 'Multiplayer server • Your character saves in your browser';
 });
 const online = () => !!serverInfo && $('onlineToggle').checked;
@@ -351,8 +357,9 @@ async function startGame(save, fresh) {
   if (online()) {
     // the server's world: your character joins it (it keeps your save as it is, and you keep saving it here)
     $('btnCreate').disabled = $('btnContinue').disabled = true;
-    try { await connect(save); }
-    catch (e) { $('btnCreate').disabled = $('btnContinue').disabled = false; alert(e.message); return; }
+    const pass = serverInfo.password ? $('serverPass').value : '';
+    try { await connect(save, undefined, pass); if (pass) try { localStorage.setItem('goldmeadow_server_pass', pass); } catch (e) { /* storage blocked */ } }
+    catch (e) { $('btnCreate').disabled = $('btnContinue').disabled = false; alert(e.message); if (serverInfo.password) $('serverPass').focus(); return; }
   }
   $('createScreen').style.display = 'none';
   $('hud').style.display = 'block';

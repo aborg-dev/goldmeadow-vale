@@ -42,7 +42,13 @@ npm install        # once
 npm run server     # port 8080; or: npm run server -- 9000
 ```
 
-Everyone opens `http://<that machine's address>:8080/` (the server prints it). The start screen then offers
+To keep strangers out, give it a password: put it in `server/password.txt` (git ignores that file), or run
+`npm run server -- --password <word>`, or set `GAME_PASSWORD`. The start screen then asks for it, and each browser
+remembers it after the first time.
+
+Everyone opens `http://<that machine's address>:8080/` (the server prints it). Over [Tailscale](https://tailscale.com),
+share the machine with your friends and run `tailscale serve --bg 8080` to give it an HTTPS address
+(`https://<machine>.<tailnet>.ts.net/`), which controllers need. The start screen then offers
 **Play online**; with it ticked, *Enter World* and *Continue* join the server's world instead of starting your own.
 Your character is the one saved in your browser, and it keeps saving there, so you can take it between
 single-player and any server.

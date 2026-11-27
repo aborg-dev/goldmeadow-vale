@@ -1,8 +1,10 @@
 // The multiplayer server: runs the one world (the same simulation as single-player, js/sim/), serves the
 // game's files, and keeps every connected browser in step over a WebSocket.
 //
-//   npm run server            # port 8080, reachable from other machines on the network
-//   npm run server -- 9000    # another port
+//   npm run server                        # port 8080, reachable from other machines on the network
+//   npm run server -- 9000                # another port
+//   npm run server -- --password <word>   # players need the word to join (or put it in
+//                                         # server/password.txt, or set GAME_PASSWORD)
 //
 // Players open http://<this machine>:8080/ and pick "Join server" on the start screen. Each player's
 // character is the one saved in their own browser; the server only holds the shared world.
@@ -32,7 +34,9 @@ import { CLASSES } from '../js/sim/data.js';
 import { PROTOCOL, TICK, SNAP_EVERY, registerData, enc, SKIP, audienceOf, placeOf } from '../js/net/wire.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = +(process.argv[2] || process.env.PORT || 8080);
+const argv = process.argv.slice(2), opt = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv.splice(i, 2)[1] : undefined; };
+const PASSWORD = opt('--password') ?? process.env.GAME_PASSWORD ?? (() => { try { return fs.readFileSync(path.join(ROOT, 'server', 'password.txt'), 'utf8').trim(); } catch (e) { return ''; } })();
+const PORT = +(argv[0] || process.env.PORT || 8080);
 const MAX_PLAYERS = 8;
 const NEAR = 220; // events further than this from a player aren't sent to them
 const SEE = 180;  // nor changes to things further than this (they catch up when the player comes near)
@@ -91,6 +95,12 @@ const RPC = {
 if (process.env.NET_DEBUG) RPC.debugDie = () => dealDamage(null, G.player, 1e6); // (tests only)
 
 function join(ws, msg) {
+  if (PASSWORD && msg.password !== PASSWORD) {
+    // a wrong guess: answer slowly, and hang up after a few
+    ws.tries = (ws.tries || 0) + 1;
+    setTimeout(() => { send(ws, { s: 'error', text: 'Wrong password', password: true }); if (ws.tries >= 3) ws.close(); }, 1000);
+    return;
+  }
   if (clients.size >= MAX_PLAYERS) return send(ws, { s: 'full' });
   const sv = msg.save || {};
   if (!CLASSES[sv.cls]) return send(ws, { s: 'error', text: 'Bad character' });
@@ -225,9 +235,9 @@ setInterval(() => {
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.woff2': 'font/woff2' };
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  if (url === '/net-info') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ protocol: PROTOCOL, players: [...clients].map(c => c.p.name), max: MAX_PLAYERS })); return; }
+  if (url === '/net-info') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ protocol: PROTOCOL, password: !!PASSWORD, players: PASSWORD ? [] : [...clients].map(c => c.p.name), count: clients.size, max: MAX_PLAYERS })); return; }
   let file = path.join(ROOT, url === '/' ? 'index.html' : url);
-  if (!file.startsWith(ROOT + path.sep) || /[\\/]\.|node_modules[\\/](?!three)|[\\/]tools[\\/]\.tts/.test(path.relative(ROOT, file))) { res.writeHead(404); res.end(); return; }
+  if (!file.startsWith(ROOT + path.sep) || /(^|[\\/])\.|^node_modules[\\/](?!three)|^server[\\/]|^tools[\\/]\.tts/.test(path.relative(ROOT, file))) { res.writeHead(404); res.end(); return; }
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404); res.end('not found'); return; }
     res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
@@ -241,5 +251,6 @@ wss.on('connection', (ws) => {
 });
 server.listen(PORT, () => {
   const lan = Object.values(os.networkInterfaces()).flat().filter(a => a && a.family === 'IPv4' && !a.internal).map(a => a.address);
+  log(PASSWORD ? 'players need the password to join' : 'no password: anyone who can reach this port can join');
   log(`Goldmeadow Vale server on port ${PORT}: open http://localhost:${PORT}/${lan.length ? ' (or http://' + lan[0] + ':' + PORT + '/ from another machine)' : ''}`);
 });
