@@ -81,8 +81,7 @@ const add = (id, text, who, extra = {}) => { if (text && text.trim()) lines.push
 for (const id in NPCS) add(`greet:${id}`, NPCS[id].greet, id);
 for (const qid in QUESTS) {
   const q = QUESTS[qid];
-  // the title is read as its own phrase, followed by a pause before the quest text
-  add(`${qid}:offer`, `${q.name}. ${q.text}`, q.giver, { title: q.name, body: q.text });
+  add(`${qid}:offer`, q.text, q.giver); // the quest's text only: its title is shown, not read
   add(`${qid}:prog`, q.prog, q.turnin);
   add(`${qid}:done`, q.done, q.turnin);
 }

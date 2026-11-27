@@ -826,7 +826,7 @@ function renderNpc() {
   } else if (npcView === 'quest') {
     const qid = npcQuest, q = QUESTS[qid], st = questStatus(qid);
     let h = `<h3>${esc(q.name)}</h3>`;
-    if (st === 'available') talk(n, qid + ':offer', q.name + '. ' + q.text);
+    if (st === 'available') talk(n, qid + ':offer', q.text);
     else if (st === 'active' && q.prog) talk(n, qid + ':prog', q.prog);
     else if (st === 'complete') talk(n, qid + ':done', q.done);
     if (st === 'available') {
