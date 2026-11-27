@@ -36,6 +36,7 @@ function piece(g0, color, p = [0, 0, 0], sc = 1, r = [0, 0, 0]) {
   for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
   _m4.compose(_p.set(p[0], p[1], p[2]), _q.setFromEuler(_e.set(r[0], r[1], r[2])), typeof sc === 'number' ? _sv.setScalar(sc) : _sv.set(sc[0], sc[1], sc[2]));
   g.applyMatrix4(_m4);
+  if (color == null && g0.attributes.color) { g.setAttribute('color', (g0.index ? g0.toNonIndexed() : g0).attributes.color.clone()); return g; } // (it brings its own colours)
   const n = g.attributes.position.count, col = new Float32Array(n * 3); _c.set(color);
   for (let i = 0; i < n; i++) { col[i * 3] = _c.r; col[i * 3 + 1] = _c.g; col[i * 3 + 2] = _c.b; }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -51,6 +52,36 @@ class Parts {
     for (const g of this.list) g.dispose();
     this.list = []; return m;
   }
+}
+/**
+ * A body swept along z through elliptical cross-sections [{ z, y, rx, ry }] (back to front), with its ends
+ * capped: one continuous shape (a chest, a waist, haunches). paint(angle, i) colours each ring's vertices
+ * (angle 0 at the side, -PI/2 underneath), so a belly can be lighter than a back.
+ */
+function loftGeo(key, sections, paint, seg = 12) {
+  return geo('loft' + key, () => {
+    const pos = [], col = [], idx = [], c = new THREE.Color();
+    sections.forEach((s, i) => {
+      for (let j = 0; j < seg; j++) {
+        const a = j / seg * Math.PI * 2;
+        pos.push(Math.cos(a) * s.rx, s.y + Math.sin(a) * s.ry, s.z);
+        c.set(paint(Math.atan2(Math.sin(a), Math.cos(a)), i)); col.push(c.r, c.g, c.b);
+      }
+    });
+    for (let i = 0; i < sections.length - 1; i++) for (let j = 0; j < seg; j++) {
+      const a = i * seg + j, b = i * seg + (j + 1) % seg, cc = a + seg, d = b + seg;
+      idx.push(a, b, cc, b, d, cc); // (wound so the outside faces out)
+    }
+    // caps: a point just beyond each end
+    for (const [end, dir] of [[0, -1], [sections.length - 1, 1]]) {
+      const s = sections[end], ci = pos.length / 3;
+      pos.push(0, s.y, s.z + dir * Math.min(s.rx, s.ry) * 0.6); c.set(paint(Math.PI / 2, end)); col.push(c.r, c.g, c.b);
+      for (let j = 0; j < seg; j++) { const a = end * seg + j, b = end * seg + (j + 1) % seg; if (dir > 0) idx.push(b, a, ci); else idx.push(a, b, ci); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setIndex(idx); g.computeVertexNormals(); return g;
+  });
 }
 /** A flat blade (sword, dagger, axe edge) as a bevelled extruded outline, pointing along -y. */
 function bladeGeo(len, w, tip, thick) {
@@ -313,18 +344,23 @@ export function makeQuadruped(type, color, scale = 1) {
     Tr.add(SPH(8, 5), belly, [0, -0.3, 0], [0.75, 0.3, 1.2]);
     for (let i = 0; i < 9; i++) Tr.add(CONE(0.07, 0.26 - Math.abs(i - 3) * 0.02, 4), dark, [0, 0.46 + Math.sin(i / 8 * Math.PI) * 0.06, 0.62 - i * 0.16], 1, [-0.5, 0, 0]);
   } else {
-    // a deep chest, a narrow waist, haunches; a ruff of fur round the neck and down the back
-    Tr.add(SPH(11, 8), color, [0, 0.03, 0.32], [0.6, 0.66, 0.78]);
-    Tr.add(SPH(10, 7), color, [0, 0.02, -0.18], [0.46, 0.48, 0.72]);
-    Tr.add(SPH(10, 7), shade(color, 0.95), [0, 0.05, -0.55], [0.52, 0.54, 0.56]);
-    Tr.add(SPH(8, 5), belly, [0, -0.22, 0.25], [0.42, 0.26, 0.6]);
-    for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2; Tr.add(CONE(0.1, 0.3, 4), light, [Math.cos(a) * 0.3, 0.15 + Math.sin(a) * 0.3, 0.6], 1, [-1.6 + Math.sin(a) * 0.4, 0, -Math.cos(a) * 0.5]); }
-    for (let i = 0; i < 5; i++) Tr.add(CONE(0.07, 0.2, 4), dark, [0, 0.32 - i * 0.02, 0.25 - i * 0.18], 1, [-1.0, 0, 0]);
+    // one lean body: haunches, a tucked waist, a deep chest; darker along the back, pale underneath;
+    // then a collar of thicker fur round the shoulders and neck
+    const back = shade(color, 0.82), paint = (a) => (a < -0.9 ? belly : a > 0.9 ? back : color);
+    Tr.add(loftGeo('wolf' + color, [
+      { z: -0.82, y: 0.06, rx: 0.13, ry: 0.13 }, { z: -0.68, y: 0.07, rx: 0.25, ry: 0.26 }, { z: -0.45, y: 0.06, rx: 0.27, ry: 0.27 },
+      { z: -0.2, y: 0.09, rx: 0.22, ry: 0.21 }, { z: 0.08, y: 0.04, rx: 0.26, ry: 0.3 }, { z: 0.36, y: 0.03, rx: 0.29, ry: 0.35 },
+      { z: 0.58, y: 0.1, rx: 0.25, ry: 0.3 }, { z: 0.74, y: 0.18, rx: 0.17, ry: 0.2 },
+    ], paint), null);
+    const rpaint = (a) => (a < -0.9 ? shade(light, 1.05) : light);
+    Tr.add(loftGeo('ruff' + color, [
+      { z: 0.22, y: 0.04, rx: 0.27, ry: 0.32 }, { z: 0.42, y: 0.06, rx: 0.34, ry: 0.4 }, { z: 0.64, y: 0.13, rx: 0.32, ry: 0.36 }, { z: 0.82, y: 0.2, rx: 0.22, ry: 0.25 },
+    ], rpaint, 14), null);
   }
   Tr.bake(trunk);
   const neck = pivot(0, boar ? 0.05 : 0.2, 0.8); trunk.add(neck);
   const Nk = new Parts();
-  Nk.add(CYL(boar ? 0.3 : 0.2, boar ? 0.38 : 0.26, 0.45, 9), color, [0, -0.02, -0.12], 1, [Math.PI / 2 - 0.5, 0, 0]);
+  Nk.add(CYL(boar ? 0.3 : 0.17, boar ? 0.38 : 0.22, 0.45, 10), color, [0, -0.02, -0.12], 1, [Math.PI / 2 - 0.5, 0, 0]);
   Nk.bake(neck);
   const head = pivot(0, 0, 0.05); neck.add(head);
   const Hd = new Parts();
@@ -335,18 +371,20 @@ export function makeQuadruped(type, color, scale = 1) {
     for (const sx of [-1, 1]) Hd.add(SPH(4, 3), 0x3a1a1a, [sx * 0.06, -0.1, 0.67], 0.05);                 // nostrils
     for (const sx of [-1, 1]) Hd.add(CONE(0.04, 0.3, 5), 0xeeeedd, [sx * 0.17, -0.02, 0.56], 1, [-0.6, 0, sx * -0.35]); // tusks, curving up
   } else {
-    Hd.add(SPH(10, 7), color, [0, 0.02, 0.12], [0.44, 0.42, 0.48]);
-    Hd.add(SPH(7, 5), light, [0, -0.06, 0.18], [0.36, 0.24, 0.36]);                                       // cheeks
-    Hd.add(CYL(0.08, 0.13, 0.4, 7), dark, [0, -0.05, 0.42], [1, 0.85, 1], [Math.PI / 2, 0, 0]);           // the muzzle
-    Hd.add(SPH(6, 4), 0x111111, [0, -0.02, 0.64], [0.1, 0.08, 0.08]);                                      // nose
-    Hd.add(CUBE(), shade(color, 0.85), [0, 0.12, 0.3], [0.2, 0.05, 0.2], [0.3, 0, 0]);                    // brow
+    // a broad skull, pale cheek fur, and a long muzzle tapering to the nose
+    Hd.add(SPH(12, 9), color, [0, 0.03, 0.08], [0.4, 0.36, 0.42]);
+    for (const sx of [-1, 1]) Hd.add(SPH(7, 5), light, [sx * 0.14, -0.07, 0.12], [0.16, 0.2, 0.24], [0, sx * 0.3, 0]);
+    Hd.add(loftGeo('muzzle' + color, [{ z: 0.15, y: -0.02, rx: 0.13, ry: 0.12 }, { z: 0.35, y: -0.04, rx: 0.1, ry: 0.09 }, { z: 0.55, y: -0.05, rx: 0.065, ry: 0.065 }],
+      (a) => (a < -0.6 ? light : a > 0.8 ? shade(color, 0.85) : color), 10), null);
+    Hd.add(SPH(7, 5), 0x141414, [0, -0.03, 0.58], [0.075, 0.06, 0.06]);                                   // nose
+    Hd.add(CUBE(), 0x2a2020, [0, -0.1, 0.42], [0.1, 0.012, 0.26]);                                       // the line of the mouth
   }
   for (const sx of [-1, 1]) { Hd.add(SPH(6, 4), boar ? 0x2a1a10 : 0xffd040, [sx * (boar ? 0.2 : 0.13), boar ? 0.1 : 0.08, boar ? 0.36 : 0.32], boar ? 0.06 : 0.07); if (!boar) Hd.add(SPH(4, 3), 0x111111, [sx * 0.135, 0.08, 0.35], 0.035); }
   Hd.bake(head);
   const jaw = pivot(0, boar ? -0.22 : -0.13, 0.3); head.add(jaw);
   const Jw = new Parts();
-  Jw.add(CYL(0.06, boar ? 0.13 : 0.09, 0.34, 6), dark, [0, -0.02, 0.17], [1, 0.6, 1], [Math.PI / 2, 0, 0]);
-  if (!boar) for (const sx of [-1, 1]) Jw.add(CONE(0.025, 0.08, 4), 0xffffff, [sx * 0.06, 0.04, 0.3]);
+  Jw.add(CYL(boar ? 0.06 : 0.04, boar ? 0.13 : 0.08, boar ? 0.34 : 0.3, 7), boar ? dark : light, [0, boar ? -0.02 : 0.0, boar ? 0.17 : 0.18], [1, 0.55, 1], [Math.PI / 2, 0, 0]);
+  if (!boar) for (const sx of [-1, 1]) Jw.add(CONE(0.02, 0.06, 4), 0xf4f0e0, [sx * 0.05, 0.035, 0.26], 1, [Math.PI, 0, 0]); // (fangs, inside the mouth)
   Jw.bake(jaw);
   const ears = [];
   for (const sx of [-1, 1]) {
@@ -357,13 +395,19 @@ export function makeQuadruped(type, color, scale = 1) {
   }
   // legs: shoulder/hip -> knee/hock -> paw
   const legs = [];
-  for (const [x, z, front] of [[-0.22, 0.55, true], [0.22, 0.55, true], [-0.22, -0.55, false], [0.22, -0.55, false]]) {
+  for (const [x, z, front] of boar ? [[-0.22, 0.55, true], [0.22, 0.55, true], [-0.22, -0.55, false], [0.22, -0.55, false]] : [[-0.16, 0.42, true], [0.16, 0.42, true], [-0.17, -0.56, false], [0.17, -0.56, false]]) {
     const up = legH * 0.55, lo = legH * 0.45;
     const L = limb(x * (boar ? 1.4 : 1), legH + 0.05, z, up, lo);
     const U = new Parts(), Lo = new Parts(), F = new Parts();
-    U.add(CYL(front ? 0.12 : 0.15, 0.07, up * 1.15, 7), color, [0, -up * 0.45, front ? 0.01 : -0.03], [1, 1, front ? 1.1 : 1.35]);  // a muscled upper leg, tapering
-    Lo.add(CYL(0.065, 0.05, lo, 6), dark, [0, -lo / 2, 0]);
-    F.add(SPH(7, 4), shade(dark, 0.8), [0, 0.02, 0.04], [0.15, 0.09, 0.2]);
+    if (boar) U.add(CYL(front ? 0.12 : 0.15, 0.07, up * 1.15, 7), color, [0, -up * 0.45, front ? 0.01 : -0.03], [1, 1, front ? 1.1 : 1.35]); // a muscled upper leg
+    else {
+      // the muscle where the leg meets the body (half inside it), then a slim leg
+      U.add(SPH(9, 7), color, [0, up * 0.12, front ? 0.02 : -0.04], [0.17, up * 1.15, front ? 0.22 : 0.3]);
+      U.add(CYL(0.065, 0.05, up * 0.9, 7), color, [0, -up * 0.55, 0]);
+    }
+    Lo.add(CYL(boar ? 0.065 : 0.045, boar ? 0.05 : 0.038, lo, 6), dark, [0, -lo / 2, 0]);
+    F.add(SPH(8, 5), shade(dark, 0.8), [0, 0.02, 0.05], boar ? [0.15, 0.09, 0.2] : [0.13, 0.08, 0.2]);
+    if (!boar) for (const tx of [-0.035, 0, 0.035]) F.add(SPH(4, 3), shade(dark, 0.6), [tx, 0.0, 0.14], [0.035, 0.03, 0.04]); // toes
     if (boar) F.add(CONE(0.05, 0.08, 4), 0x2a1a10, [0, -0.01, 0.12], 1, [Math.PI / 2, 0, 0]);                // a hoof
     U.bake(L.root); Lo.bake(L.joint); F.bake(L.end);
     L.front = front; body.add(L.root); legs.push(L);
