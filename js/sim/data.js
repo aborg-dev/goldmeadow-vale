@@ -288,7 +288,7 @@ export const MOBS = {
   scavenger: { name: 'Thornwick Scavenger', lv: [4, 6], model: 'human', colors: { shirt: 0x5a4a32, pants: 0x3a3226, skin: 0xc8946c, hat: 0x4a3a26 }, weapon: 'club', radius: 0.6, junk: ['torn_cloth', 'dull_coin'], humanoid: true, aggro: 1 },
   stalker: { name: 'Pinewatch Stalker', lv: [5, 7], model: 'wolf', color: 0x8a8478, scale: 1.12, radius: 1.0, junk: ['wolf_fang'], beast: true, aggro: 1.1 },
   scout: { name: 'Rustclaw Scout', lv: [6, 8], model: 'goblin', colors: { skin: 0x7aa04a, shirt: 0x4a5a2a, pants: 0x3a3022 }, weapon: 'dagger', radius: 0.55, junk: ['rusty_gear'], humanoid: true, aggro: 1 },
-  prowler: { name: 'Barrow Prowler', lv: [7, 9], model: 'wolf', color: 0x3a3a46, scale: 1.25, radius: 1.1, junk: ['wolf_fang'], beast: true, aggro: 1.1 },
+  prowler: { name: 'Barrow Prowler', lv: [7, 9], model: 'wolf', color: 0x3a3a46, scale: 1.25, radius: 1.1, hpMul: 1.2, junk: ['wolf_fang'], beast: true, aggro: 1.1 },
   // ---- world events (sim/worldevents.js) ----
   alpha: { name: 'Greymane Alpha', lv: [3, 3], model: 'wolf', color: 0x45474e, scale: 1.45, radius: 1.2, junk: ['wolf_fang'], beast: true, aggro: 1.2, atkSpeed: 1.8 },
   firebrand: { name: 'Redmask Firebrand', lv: [5, 5], model: 'human', colors: { shirt: 0x8a1a1a, pants: 0x2a1a14, mask: 0xdd2211, skin: 0xc8946c, cape: 0x5a1010 }, weapon: 'club', scale: 1.15, radius: 0.7, junk: ['torn_cloth', 'dull_coin'], humanoid: true, aggro: 1, special: { name: 'Fire Burst', cd: 10, radius: 6, dmg: 1.3 } },

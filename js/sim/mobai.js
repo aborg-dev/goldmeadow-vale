@@ -79,9 +79,9 @@ export const KITS = {
   } },
   // the prowler: twin bites that open a bleed; savage when wounded
   prowler: { style: 'skirmish', pref: 4.5, speed: 8.6, poise: 1.2, enrage: 0.3, moves: {
-    double: A({ windup: 0.4, var: 0.15, recover: 0.12, reach: 2.1, arc: 75, dmg: 0.55, name: 'Double Bite', next: 'double2', weight: 2 }),
-    double2: A({ windup: 0.26, recover: 0.85, reach: 2.1, arc: 75, dmg: 0.6, name: 'Double Bite', dot: { id: 'bleed', k: 0.2, name: 'Bleeding' }, weight: 0 }),
-    pounce: { kind: 'lunge', range: [4, 9], windup: 0.75, dist: 8, speed: 16, recover: 0.6, missRecover: 1.6, cd: 5, dmg: 1.0, knock: 1.5, name: 'Pounce' },
+    double: A({ windup: 0.34, var: 0.2, recover: 0.12, reach: 2.1, arc: 75, dmg: 0.6, name: 'Double Bite', next: 'double2', weight: 2 }),
+    double2: A({ windup: 0.24, recover: 0.75, reach: 2.1, arc: 75, dmg: 0.65, name: 'Double Bite', dot: { id: 'bleed', k: 0.3, name: 'Bleeding' }, weight: 0 }),
+    pounce: { kind: 'lunge', range: [4, 10], windup: 0.6, var: 0.2, dist: 9, speed: 19, recover: 0.6, missRecover: 1.4, cd: 4.5, dmg: 1.1, knock: 1.5, name: 'Pounce' },
   } },
   // ---- people
   // the thug: a jab, and a club slam he holds for a varying moment (watch the swing, not a rhythm); hide
@@ -363,12 +363,17 @@ function strikeNow(m, mv, tgt) {
 function endActive(m) { if (m.ai) { m.ai.phase = 'recover'; m.ai.t0 = G.t; } return 0; }
 /** Is u behind m (outside its front 180 degrees)? */
 export const behind = (m, u) => u && Math.abs(Math.atan2(Math.sin(Math.atan2(u.pos.x - m.pos.x, u.pos.z - m.pos.z) - m.yaw), Math.cos(Math.atan2(u.pos.x - m.pos.x, u.pos.z - m.pos.z) - m.yaw))) > Math.PI / 2;
+/**
+ * Out of your league: each level a creature is above you, it hits 15% harder (and below you, 6% softer);
+ * your blows on it are softened in step (combat.js). A creature four levels up is a real danger.
+ */
+export const levelGap = (d) => (d > 0 ? 1 + 0.08 * d : Math.max(0.7, 1 + 0.06 * d));
 // enemies hit hard: each hit you take matters, and the ones you avoid are what make you good
 export const MOB_DAMAGE = 2.8; // a same-level creature's hit takes a fifth of your health or so: dodge it
 function hit(m, mv, u) {
   const dmg = rand(m.dmg[0], m.dmg[1]) * (mv.dmg ?? 1) * MOB_DAMAGE * (m.def.boss && m.def.elite ? 0.33 : 1) * (m.minion ? 0.6 : 1) * (m.enraged ? 1.25 : 1); // bosses: telegraphed, so less of a damage bonus
   if (u.kind === 'escort') { u.hp = Math.max(0, u.hp - dmg); emit('hit', u, { amount: Math.round(dmg), src: m }); return; }
-  landHit(m, u, mv, dmg, { school: mv.school, dot: mv.dot, root: mv.root });
+  landHit(m, u, mv, dmg * levelGap(m.level - (u.level || m.level)), { school: mv.school, dot: mv.dot, root: mv.root });
 }
 
 function keepDistance(m, k, tgt, dp, dt, slow, rooted) {

@@ -27,7 +27,7 @@ function setup(cls, level) {
 }
 function fight(cls, skill, type, count) {
   const def = D.MOBS[type], level = Math.round((def.lv[0] + def.lv[1]) / 2);
-  setup(cls, Math.min(10, level));
+  setup(cls, Math.max(1, Math.min(10, level) - +(process.env.GAP || 0))); // GAP=n: the player is n levels below the creature
   const p = G.player, foes = [];
   for (let i = 0; i < count; i++) {
     const a = i * 2.1, m = g.spawnEventMob(type, FIELD[0] + Math.sin(a) * 9, FIELD[1] + 9 + Math.cos(a) * 3, { level });

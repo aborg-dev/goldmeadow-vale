@@ -306,6 +306,9 @@ export function judgeStrike(src, m, mv, amount, o = {}) {
   const crit = o.crit ?? (src.kind === 'player' && Math.random() < (src.stats?.crit || 0.05));
   if (staggered(m) || breaks) dmg *= 2;
   if (crit) dmg *= 1.5;
+  // out of your league: a creature above your level shrugs off part of each blow (5% a level, up to 40%)
+  const gap = (m.level || 1) - (src.level || 1);
+  if (gap > 0 && m.kind === 'mob') dmg *= 1 - Math.min(0.4, 0.05 * gap);
   return { dmg, outcome, crit, shell, blocked, breaks };
 }
 export function stagger(u, dur) {
