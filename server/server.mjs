@@ -31,7 +31,7 @@ import { onPlayerChat, interactBot } from '../js/sim/bots.js';
 import { onAny } from '../js/sim/events.js';
 import { EVENTS, eventStatus, startWorldEvent } from '../js/sim/worldevents.js';
 import { CLASSES } from '../js/sim/data.js';
-import { hitMob } from '../js/sim/combat.js';
+import { hitMob, settleHit, judgeHit } from '../js/sim/combat.js';
 import { PROTOCOL, TICK, SNAP_EVERY, registerData, enc, dec, SKIP, PICK, OWNER_ONLY, FAR_PLAYER, audienceOf, placeOf } from '../js/net/wire.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -119,7 +119,7 @@ function join(ws, msg) {
   while (taken.has(save.name)) save.name += 'a';
   const p = createPlayer(save, { keep: true });
   p.remote = true; p.input = { ...BLANK }; p.netLag = 0.15;
-  const c = { ws, p, cache: new Map(), joined: G.t, rpcBudget: 20, pending: [], gone: [] };
+  const c = { ws, p, cache: new Map(), joined: G.t, rpcBudget: 20, pending: [], gone: [], hits: new Map() };
   ws.client = c; clients.add(c);
   // everything there is, as it is now
   const all = [];
@@ -156,6 +156,8 @@ function onMessage(ws, raw) {
     if (msg.me && validMove(p, msg.me)) cur.me = msg.me;
     if (Array.isArray(msg.c)) for (const cl of msg.c.slice(0, 8)) claim(c, cl);
     if (msg.lag != null || msg.rtt != null) p.netLag = Math.max(0.05, Math.min(0.5, msg.lag ?? msg.rtt + 0.1)); // (how late they see things: hits on them wait that long)
+  } else if (msg.s === 'hitres') {
+    hitAnswer(c, msg);
   } else if (msg.s === 'rpc') {
     const fn = RPC[msg.n];
     if (!fn || c.rpcBudget <= 0) return;
@@ -175,9 +177,33 @@ function claim(c, cl) {
   if (!m || m.kind !== 'mob' || m.dead || m.state === 'evade' || p.dead || c.claimBudget < 1) return;
   if (Math.hypot(m.pos.x - p.pos.x, m.pos.z - p.pos.z) > 9 + (m.radius || 0.6) + p.netLag * 8) return;
   c.claimBudget--;
-  const amount = Math.max(0, Math.min(+cl.a || 0, 60 + p.level * 30));
+  const cap = 60 + p.level * 30, amount = Math.max(0, Math.min(+cl.a || 0, cap));
   const mv = dec(cl.mv, ents) || {}, o = dec(cl.o, ents) || {};
-  try { asPlayer(p, () => hitMob(p, m, mv, amount, { ...o, claimed: true })); } catch (e) { log('claim failed:', e.message); }
+  // the browser's own sum (its crit, the shell, the stagger bonus), within reason
+  const j = cl.j && typeof cl.j === 'object' ? { dmg: Math.max(0, Math.min(+cl.j.dmg || 0, cap * 3)), outcome: cl.j.outcome === 'parry' ? 'parry' : 'hit', crit: !!cl.j.crit, shell: !!cl.j.shell, blocked: !!cl.j.blocked, breaks: !!cl.j.breaks && !!mv.heavy } : null;
+  try { asPlayer(p, () => hitMob(p, m, mv, amount, { ...o, claimed: true, crit: j ? j.crit : o.crit, j })); } catch (e) { log('claim failed:', e.message); }
+}
+/**
+ * Blows on a player are theirs to judge (G.askHit): their browser waits until the blow lands on its
+ * screen, decides (dodged, parried, blocked, hit) from what they were doing, and answers (hitres). No
+ * answer in 1.5 s (a dropped connection), and the server judges it itself.
+ */
+let hitSeq = 0;
+G.askHit = (m, p, move, amount, o) => {
+  const c = [...clients].find(c => c.p === p);
+  if (!c) return settleHit(m, p, move, amount, { ...o, settled: true }, judgeHit(m, p, move, amount));
+  const id = ++hitSeq;
+  c.hits.set(id, { m, move, amount, o, at: G.t });
+  sendLater(c, JSON.stringify({ s: 'hitq', id, t: G.t, m: ids.get(m), mv: enc(move, ids, 1), a: amount }));
+};
+function hitAnswer(c, msg) {
+  const h = c.hits.get(msg.id); if (!h) return;
+  c.hits.delete(msg.id);
+  const r = ['dodge', 'parry', 'block', 'break', 'hit'].includes(msg.r) ? msg.r : 'hit';
+  try { settleHit(h.m, c.p, h.move, h.amount, { ...h.o, settled: true }, { r }); } catch (e) { log('hit failed:', e.message); }
+}
+function overdueHits() {
+  for (const c of clients) for (const [id, h] of c.hits) if (G.t - h.at > 1.5) { c.hits.delete(id); try { settleHit(h.m, c.p, h.move, h.amount, { ...h.o, settled: true }, judgeHit(h.m, c.p, h.move, h.amount)); } catch (e) { log('hit failed:', e.message); } }
 }
 /** A client says where it is: believe it, unless it's moved impossibly far since the last step. */
 function validMove(p, me) {
@@ -209,7 +235,7 @@ function step() {
   for (const c of clients) c.pending ||= [];
   for (const p of G.players) p.input ||= { ...BLANK };
   const ts = performance.now();
-  try { updateGame(TICK, BLANK); } catch (e) { log('tick failed:', e.stack); }
+  try { updateGame(TICK, BLANK); overdueHits(); } catch (e) { log('tick failed:', e.stack); }
   simMs += performance.now() - ts;
   for (const p of G.players) { for (const k of EDGES) p.input[k] = false; p.input.skill = null; }
   for (const c of clients) { c.rpcBudget = Math.min(20, c.rpcBudget + 0.5); c.claimBudget = Math.min(24, (c.claimBudget ?? 24) + 0.6); }

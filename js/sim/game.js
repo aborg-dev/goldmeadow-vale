@@ -461,7 +461,7 @@ export function interruptCast(reason) {
 // ======================================================================
 // Damage
 // ======================================================================
-function armorReduction(t, attackerLevel) {
+export function armorReduction(t, attackerLevel) {
   const armor = t.kind === 'player' ? t.stats.armor : t.armor;
   return armor / (armor + 120 + 45 * attackerLevel);
 }

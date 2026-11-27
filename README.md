@@ -65,10 +65,11 @@ The server runs the world itself (the same simulation as single-player) at 30 st
 player what changed near them 15 times a second, compressed: about 3–7 KB/s per player (things further than 60 m update
 less often). Events about you (your hits, your messages) are sent at once. A step takes under 10 ms of the 33 ms
 budget with 16 players (`MAX_PLAYERS=16 npm run server` raises the default limit of 8). Your browser moves your character
-immediately and draws everyone else a tenth of a second in the past, smoothly. As in Valheim, what your own swings and skills hit is decided in your browser, so they land
-the moment you see them (the server checks the claim is plausible and applies it; fireballs and shards fly on the server).
-Hits on you are settled after a
-delay equal to your lag, so a block or roll you make when you *see* the blow counts. On an uneven connection (a relay, Wi-Fi) the smoothing delay grows to match, up to 0.4 s. The game files are served by
+immediately and draws everyone else a tenth of a second in the past, smoothly. As in Valheim, the fighting that
+involves you is worked out in your browser. What your swings and skills hit, and for how much, is decided there, so
+they land (sound, pause, number) the moment you see them; the server checks each claim is plausible and applies it. A
+blow on you waits until it lands on your screen, and your browser judges it from what you were doing (rolling,
+blocking, parrying), shows the outcome at once and tells the server. Fireballs and shards fly on the server. On an uneven connection (a relay, Wi-Fi) the smoothing delay grows to match, up to 0.4 s. The game files are served by
 the same server, so friends need nothing else. GitHub Pages can only host the single-player game, because it
 serves static files only.
 

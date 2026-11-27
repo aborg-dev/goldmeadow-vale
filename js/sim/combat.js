@@ -266,24 +266,17 @@ function swingHits(u, mv) {
  */
 export function hitMob(src, m, mv, amount, o = {}) {
   if (m.dead) return;
-  // multiplayer, as in Valheim: what your own swings and skills hit is your browser's call (it sees them
-  // land at once); it tells the server (G.onClaim), which applies them (o.claimed). Shots and blasts fly
-  // on the server, so those stay its own.
-  if (G.predicting) { if (src === G.player && !G.inShot) G.onClaim?.(src, m, mv, amount, o); return; }
+  // multiplayer, as in Valheim: what your own swings and skills hit, and for how much, is your browser's
+  // call (it sees them land at once); it tells the server (G.onClaim), which applies them (o.claimed).
+  // Shots and blasts fly on the server, so those stay its own.
+  if (G.predicting) { if (src === G.player && !G.inShot) G.onClaim?.(src, m, mv, amount, o, judgeStrike(src, m, mv, amount, o)); return; }
   if (src.remote && !o.claimed && !G.inShot) return;
   if (src.kind === 'player' && src !== G.player) return asPlayer(src, () => hitMob(src, m, mv, amount, o));
   const def = m.def || {};
-  let dmg = amount, outcome = 'hit';
-  const fromYaw = Math.atan2(src.pos.x - m.pos.x, src.pos.z - m.pos.z), front = Math.abs(angDiff(fromYaw, m.yaw)) < 70 * D2R;
-  // defences
-  if (def.shell && front && !mv.heavy && !staggered(m)) { dmg *= 0.3; outcome = 'parry'; if (src.kind === 'player') emit('float', m, 'Shell', 'miss'); }
-  if (m.guarding && front && !staggered(m)) {
-    if (mv.heavy) { stagger(m, 1.6); m.guarding = false; emit('float', m, 'Guard broken!', 'crit'); }
-    else { dmg *= 0.3; outcome = 'parry'; if (src.kind === 'player') emit('float', m, 'Blocked', 'miss'); }
-  }
-  const crit = o.crit ?? (src.kind === 'player' && Math.random() < (src.stats?.crit || 0.05));
-  if (staggered(m)) dmg *= 2;
-  if (crit) dmg *= 1.5;
+  const j = o.claimed && o.j ? o.j : judgeStrike(src, m, mv, amount, o);
+  if (j.shell && src.kind === 'player') emit('float', m, 'Shell', 'miss');
+  if (j.breaks) { stagger(m, 1.6); m.guarding = false; emit('float', m, 'Guard broken!', 'crit'); }
+  else if (j.blocked && src.kind === 'player') emit('float', m, 'Blocked', 'miss');
   // poise: enough hits in a short while stagger it
   if (!def.dummy && mv.stag) {
     const pm = m.maxPoise || 40;
@@ -293,9 +286,27 @@ export function hitMob(src, m, mv, amount, o = {}) {
   }
   if (mv.knock && !def.boss && !(def.scale > 1.3)) knock(m, src, mv.knock);
   if (m.state === 'idle' || m.state === 'evade') engage(m, src);
-  dealDamage(src, m, dmg, { school: o.school || 'physical', crit, ability: mv.ability || o.ability });
-  if (!o.quiet) strike(src, m, crit ? 'crit' : outcome, mv.swing || (mv.heavy ? 'heavy' : 'normal'));
+  dealDamage(src, m, j.dmg, { school: o.school || 'physical', crit: j.crit, ability: mv.ability || o.ability });
+  if (!o.quiet) strike(src, m, j.crit ? 'crit' : j.outcome, mv.swing || (mv.heavy ? 'heavy' : 'normal'));
   if (src.kind === 'player') { emit('hitstop', mv.heavy ? 0.09 : 0.045); if (G.target !== m) setTarget(m); G.targetUntil = G.t + 6; }
+}
+/**
+ * What a hit on a creature comes to (nothing changes): its defences (a crab's shell, a raised shield),
+ * double damage while staggered, a critical. { dmg, outcome, crit, shell, blocked, breaks }.
+ */
+export function judgeStrike(src, m, mv, amount, o = {}) {
+  const def = m.def || {};
+  let dmg = amount, outcome = 'hit', shell = false, blocked = false, breaks = false;
+  const fromYaw = Math.atan2(src.pos.x - m.pos.x, src.pos.z - m.pos.z), front = Math.abs(angDiff(fromYaw, m.yaw)) < 70 * D2R;
+  if (def.shell && front && !mv.heavy && !staggered(m)) { dmg *= 0.3; outcome = 'parry'; shell = true; }
+  if (m.guarding && front && !staggered(m)) {
+    if (mv.heavy) breaks = true;
+    else { dmg *= 0.3; outcome = 'parry'; blocked = true; }
+  }
+  const crit = o.crit ?? (src.kind === 'player' && Math.random() < (src.stats?.crit || 0.05));
+  if (staggered(m) || breaks) dmg *= 2;
+  if (crit) dmg *= 1.5;
+  return { dmg, outcome, crit, shell, blocked, breaks };
 }
 export function stagger(u, dur) {
   if (G.predicting) return;
@@ -333,37 +344,57 @@ function explodeNow(src, pos, radius, dmg, o) {
 export function landHit(m, tgt, move, amount, o = {}) {
   if (tgt.dead) return 'miss';
   if (tgt.kind === 'player' && tgt !== G.player) return asPlayer(tgt, () => landHit(m, tgt, move, amount, o));
-  // a player on the network sees the blow coming a little late (their lag, and the client's smoothing
-  // delay), and their block or roll reaches us late too: settle the hit that much later, so what
-  // counts is what they did when they saw it
-  if (tgt.netLag > 0.03 && !o.settled) { setTimeoutSim(Math.min(0.45, tgt.netLag), () => landHit(m, tgt, move, amount, { ...o, settled: true })); return 'later'; }
-  if (tgt.iframeUntil && G.t < tgt.iframeUntil && G.t >= (tgt.iframeFrom || 0)) {
-    if (tgt.kind === 'player') emit('float', tgt, 'Dodged', 'miss');
-    strike(m, tgt, 'miss'); return 'dodge';
-  }
+  // multiplayer, as in Valheim: whether a blow on you is dodged, blocked or parried is your browser's call,
+  // made when the blow lands on its screen (G.askHit sends it there; its answer comes back to settleHit)
+  if (tgt.remote && !o.settled && G.askHit) { G.askHit(m, tgt, move, amount, o); return 'later'; }
+  return settleHit(m, tgt, move, amount, o, judgeHit(m, tgt, move, amount));
+}
+/**
+ * What becomes of a blow on someone, from where they stand and what they're doing (nothing changes):
+ * { r: 'dodge' | 'parry' | 'block' | 'break' (the guard gives, and it lands) | 'hit' }.
+ */
+export function judgeHit(m, tgt, move, amount) {
+  if (tgt.iframeUntil && G.t < tgt.iframeUntil && G.t >= (tgt.iframeFrom || 0)) return { r: 'dodge' };
   const kit = isActor(tgt) ? kitOf(tgt) : null;
   const fromYaw = Math.atan2(m.pos.x - tgt.pos.x, m.pos.z - tgt.pos.z), front = Math.abs(angDiff(fromYaw, tgt.yaw)) < (kit ? kit.block.arc : 140) * D2R / 2;
   if (kit && tgt.blocking && front && move.block !== false) {
-    const sinceRaise = G.t - tgt.blockStart;
-    if (sinceRaise <= kit.block.parry && move.parry !== false) {
-      // a parry: nothing gets through, and the attacker reels
-      spendStam(tgt, 4);
-      stagger(m, m.def?.boss ? 1.5 : 2.2);
-      strike(tgt, m, 'parry', 'parry');
-      emit('parry', tgt, m);
-      if (tgt.kind === 'player') emit('float', m, 'Parry!', 'crit');
-      return 'parry';
-    }
-    const power = kit.block.power(tgt.level || 1) * (hasAura(tgt, 'shout') ? 1.2 : 1);
-    const absorbed = Math.min(amount, power), cost = absorbed * kit.block.stamPer * (move.heavy ? 1.6 : 1);
-    if (tgt.stam >= cost) {
-      spendStam(tgt, cost);
-      strike(m, tgt, 'parry', 'block');
-      if (amount - absorbed > 0.5) dealDamage(m, tgt, amount - absorbed, { school: o.school || 'physical', ability: move.name });
-      else if (tgt.kind === 'player') emit('float', tgt, 'Blocked', 'miss');
-      if (move.knock) push(tgt, m, move.knock * 0.4);
-      return 'block';
-    }
+    if (G.t - tgt.blockStart <= kit.block.parry && move.parry !== false) return { r: 'parry' };
+    return tgt.stam >= blockCost(tgt, move, amount).cost ? { r: 'block' } : { r: 'break' };
+  }
+  return { r: 'hit' };
+}
+export function blockCost(tgt, move, amount) {
+  const kit = kitOf(tgt), power = kit.block.power(tgt.level || 1) * (hasAura(tgt, 'shout') ? 1.2 : 1);
+  const absorbed = Math.min(amount, power);
+  return { absorbed, cost: absorbed * kit.block.stamPer * (move.heavy ? 1.6 : 1) };
+}
+/** Carry out a judged blow (j from judgeHit, here or in the player's browser). */
+export function settleHit(m, tgt, move, amount, o, j) {
+  if (tgt.dead) return 'miss';
+  if (tgt.kind === 'player' && tgt !== G.player) return asPlayer(tgt, () => settleHit(m, tgt, move, amount, o, j));
+  if (j.r === 'dodge') {
+    if (tgt.kind === 'player') emit('float', tgt, 'Dodged', 'miss');
+    strike(m, tgt, 'miss'); return 'dodge';
+  }
+  if (j.r === 'parry') {
+    // a parry: nothing gets through, and the attacker reels
+    spendStam(tgt, 4);
+    stagger(m, m.def?.boss ? 1.5 : 2.2);
+    strike(tgt, m, 'parry', 'parry');
+    emit('parry', tgt, m);
+    if (tgt.kind === 'player') emit('float', m, 'Parry!', 'crit');
+    return 'parry';
+  }
+  if (j.r === 'block') {
+    const { absorbed, cost } = blockCost(tgt, move, amount);
+    spendStam(tgt, Math.min(cost, tgt.stam));
+    strike(m, tgt, 'parry', 'block');
+    if (amount - absorbed > 0.5) dealDamage(m, tgt, amount - absorbed, { school: o.school || 'physical', ability: move.name });
+    else if (tgt.kind === 'player') emit('float', tgt, 'Blocked', 'miss');
+    if (move.knock) push(tgt, m, move.knock * 0.4);
+    return 'block';
+  }
+  if (j.r === 'break') {
     // out of stamina: the guard breaks
     spendStam(tgt, tgt.stam);
     stagger(tgt, 0.9);

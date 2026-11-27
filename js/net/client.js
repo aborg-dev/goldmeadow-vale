@@ -7,7 +7,8 @@
 // here and now (the simulation's own movement and actions, with anything that would affect others
 // switched off: G.predicting), and the server takes your word for where you are.
 import * as THREE from 'three';
-import { G, updatePlayer, personalLoot, setTarget } from '../sim/game.js';
+import { G, updatePlayer, personalLoot, setTarget, armorReduction } from '../sim/game.js';
+import { judgeHit, blockCost } from '../sim/combat.js';
 import { emit, emitLoud, silently } from '../sim/events.js';
 import { setRemoteEvents } from '../sim/worldevents.js';
 import { PROTOCOL, registerData, dec, enc } from './wire.js';
@@ -22,9 +23,9 @@ const MINE = new Set(['moveRel', 'winded', 'pos', 'yaw', 'vy', 'onGround', 'swim
 const LISTS = { mob: 'mobs', npc: 'npcs', bot: 'bots', object: 'objects', node: 'nodes', citizen: 'citizens', player: 'players' };
 
 export const NET = { on: false, ws: null, you: null, rtt: 0.1, status: 'offline', name: '', interp: 0.12, jitter: 0, starved: 0,
-  stats: { bytes: 0, msgs: 0, frames: 0, ms: 0, maxMs: 0, welcome: 0, joinMs: 0 } }; // (for tests: what the connection costs)
+  stats: { bytes: 0, msgs: 0, frames: 0, ms: 0, maxMs: 0, welcome: 0, joinMs: 0, judged: {} } }; // (for tests: what the connection costs)
 const ents = new Map(); // id -> entity
-let claims = [], claimed = new Map(), lastClaim = 0, lastBlock = false, snaps = [], newest = 0, offset = null, sendT = 0, edges = {}, serverPos = new THREE.Vector3(), lastPing = 0;
+let blows = [], judged = 0, claims = [], claimed = new Map(), lastClaim = 0, lastBlock = false, snaps = [], newest = 0, offset = null, sendT = 0, edges = {}, serverPos = new THREE.Vector3(), lastPing = 0;
 
 /** The address of the game server this page came from, if it came from one. */
 export async function findServer() {
@@ -53,6 +54,7 @@ export function connect(save, url = defaultUrl(), password = '') {
       if (m.s === 'welcome') { welcome(m); NET.status = 'online'; resolve(G.player); }
       else if (m.s === 'snap') { clock(m.t); track(m); now(m); snaps.push(m); newest = m.t; }
       else if (m.s === 'ev') { for (const ev of m.ev) { if (already(ev[0], ev.slice(1))) continue; try { emit(ev[0], ...ev.slice(1).map(a => dec(a, ents))); } catch (err) { console.warn('net event', ev[0], err); } } } // (about you: at once)
+      else if (m.s === 'hitq') { const u = ents.get(m.m); if (u) blows.push({ id: m.id, t: m.t, m: u, move: dec(m.mv, ents) || {}, amount: m.a }); else send({ s: 'hitres', id: m.id, r: 'hit' }); }
       else if (m.s === 'pong') { const r = performance.now() / 1000 - m.c; NET.rtt = NET.rtt * 0.7 + r * 0.3; }
       else if (m.s === 'full') reject(new Error('The server is full'));
       else if (m.s === 'error') { reject(new Error(m.text)); ws.close(); }
@@ -73,16 +75,20 @@ function welcome(m) {
   for (const [, u] of ents) { u._announced = true; emit(isShot(u) ? 'projectile' : 'spawn', u); }
   if (m.w) setRemoteEvents(m.w);
   // what your own swings hit: yours to say (as in Valheim), at once here, and to the server with your input
-  G.onClaim = (src, m, mv, amount, o) => {
+  G.onClaim = (src, m, mv, amount, o, j) => {
     if (m.netId == null) return;
     const byId = { get: (v) => v && v.netId };
-    claims.push({ e: m.netId, mv: enc(mv, byId, 1), a: Math.round(amount * 10) / 10, o: enc({ school: o.school, crit: o.crit, ability: o.ability, quiet: o.quiet, stagMul: o.stagMul }, byId, 1) });
+    claims.push({ e: m.netId, mv: enc(mv, byId, 1), a: Math.round(amount * 10) / 10, j: { dmg: Math.round(j.dmg * 10) / 10, outcome: j.outcome, crit: j.crit, shell: j.shell, blocked: j.blocked, breaks: j.breaks },
+      o: enc({ school: o.school, ability: o.ability, quiet: o.quiet, stagMul: o.stagMul }, byId, 1) });
     const t = performance.now(); claimed.set(m.netId, t); lastClaim = t;
-    const def = m.def || {}, fromYaw = Math.atan2(src.pos.x - m.pos.x, src.pos.z - m.pos.z), front = Math.abs(Math.atan2(Math.sin(fromYaw - m.yaw), Math.cos(fromYaw - m.yaw))) < 1.22;
-    const outcome = front && !mv.heavy && (def.shell || m.guarding) && !(m.staggerUntil > G.t) ? 'parry' : 'hit';
-    if (!o.quiet) emitLoud('strike', src, m, outcome, mv.swing || (mv.heavy ? 'heavy' : 'normal'));
+    // what it does, here and now: the sound, the pause, the flinch, and the number
+    const school = o.school || 'physical', dmg = Math.max(1, Math.round(j.dmg * (school === 'physical' ? 1 - armorReduction(m, src.level) : 1)));
+    if (j.shell) emitLoud('float', m, 'Shell', 'miss');
+    if (j.breaks) emitLoud('float', m, 'Guard broken!', 'crit'); else if (j.blocked) emitLoud('float', m, 'Blocked', 'miss');
+    emitLoud('float', m, String(dmg), (j.crit ? 'crit ' : '') + school);
+    if (!o.quiet) emitLoud('strike', src, m, j.crit ? 'crit' : j.outcome, mv.swing || (mv.heavy ? 'heavy' : 'normal'));
     emitLoud('hitstop', mv.heavy ? 0.09 : 0.045);
-    emitLoud('hit', m, { amount: Math.round(amount), school: o.school || 'physical', src, dot: false, crit: false });
+    emitLoud('hit', m, { amount: dmg, school, src, dot: false, crit: j.crit });
   };
   // actions the UI asks for go to the server
   G.remote = (name, args) => {
@@ -142,10 +148,49 @@ function track(m) {
 const PERSONAL = new Set(['float', 'chat', 'refresh', 'castbar', 'lootWindow', 'error', 'hitstop', 'toast', 'bigText', 'deathScreen', 'talk', 'openNpc', 'levelup']);
 const ABOUT = new Set(['hit', 'strike', 'swing', 'impact', 'parry', 'stagger', 'skill']);
 const mentions = (args, id) => args.some(a => a && a.$e === id || a && a.src && a.src.$e === id);
+/**
+ * Blows on you (as in Valheim, yours to judge): each waits until it lands on this screen (the render
+ * time reaches the moment the server struck), then what you were doing decides it. You see and hear
+ * the outcome at once; the server is told, and does the rest (the damage, the stamina).
+ */
+function judgeBlows() {
+  const me = G.player; if (!me || !blows.length) return;
+  for (let i = 0; i < blows.length; i++) {
+    const b = blows[i];
+    if (b.t > G.t && performance.now() - (b.got ||= performance.now()) < 600) continue;
+    blows.splice(i--, 1);
+    if (me.dead) { send({ s: 'hitres', id: b.id, r: 'hit' }); continue; }
+    const j = judgeHit(b.m, me, b.move, b.amount);
+    send({ s: 'hitres', id: b.id, r: j.r });
+    NET.stats.judged[j.r] = (NET.stats.judged[j.r] || 0) + 1;
+    judged = performance.now();
+    const m = b.m, mv = b.move;
+    if (j.r === 'dodge') { emitLoud('float', me, 'Dodged', 'miss'); emitLoud('strike', m, me, 'miss'); continue; }
+    if (j.r === 'parry') { emitLoud('strike', me, m, 'parry', 'parry'); emitLoud('parry', me, m); emitLoud('float', m, 'Parry!', 'crit'); continue; }
+    if (j.r === 'block') { emitLoud('strike', m, me, 'parry', 'block'); if (b.amount <= blockCost(me, mv, b.amount).absorbed + 0.5) emitLoud('float', me, 'Blocked', 'miss'); continue; }
+    if (j.r === 'break') { emitLoud('float', me, 'Guard broken!', 'pdmg'); stagger(me, 0.9); }
+    emitLoud('strike', m, me, mv.heavy ? 'crit' : 'hit', mv.heavy ? 'heavy' : 'normal');
+    emitLoud('hit', me, { amount: b.amount, school: 'physical', src: m, dot: false });
+    if (mv.knock) { const dx = me.pos.x - m.pos.x, dz = me.pos.z - m.pos.z, l = Math.hypot(dx, dz) || 1; me.knock = { x: dx / l * mv.knock * 4, z: dz / l * mv.knock * 4, until: G.t + 0.25 }; }
+    if (mv.heavy) stagger(me, 0.6);
+  }
+}
+/** Stagger your own player here (the server's copy follows). */
+function stagger(me, dur) { me.act = null; me.blocking = false; me.staggerUntil = G.t + dur; emitLoud('stagger', me, dur); }
+
 /** The server's word on a hit this browser already showed (its sound, pause, flinch): not twice. */
 function already(type, args) {
   if (type === 'swing') return args[0] && args[0].$e === NET.you;
-  const t = performance.now();
+  const t = performance.now(), me = (a) => a && a.$e === NET.you;
+  // a blow on you this browser has judged: its strike, parry, stagger, flinch and words came here first
+  if (t - judged < 1500) {
+    if (type === 'strike' && (me(args[1]) || me(args[0]) && args[3] === 'parry')) return true;
+    if (type === 'parry' && me(args[0])) return true;
+    if (type === 'stagger' && me(args[0])) return true;
+    if (type === 'hit' && me(args[0]) && !(args[1] && args[1].dot)) return true;
+    if (type === 'float' && (me(args[0]) && /^(Dodged|Blocked|Guard broken!)$/.test(args[1]) || args[1] === 'Parry!')) return true;
+  }
+  if (type === 'float' && args[0] && t - (claimed.get(args[0].$e) || 0) < 900 && !/dot/.test(args[2] || '') && !/^[-+]/.test(args[1])) return true; // (your hit's number: shown already)
   if (type === 'hitstop') return t - lastClaim < 900;
   if (type === 'strike') return args[0] && args[0].$e === NET.you && t - (claimed.get(args[1] && args[1].$e) || 0) < 900;
   if (type === 'hit') return args[1] && args[1].src && args[1].src.$e === NET.you && t - (claimed.get(args[0] && args[0].$e) || 0) < 900;
@@ -217,6 +262,7 @@ function frame(dt, input) {
   const p = G.player;
   G.predicting = true;
   try { silently(() => updatePlayer(dt, input)); } finally { G.predicting = false; }
+  judgeBlows();
   for (const k of ['attack', 'attackUp', 'heavy', 'dodge', 'jump']) if (input[k]) edges[k] = true;
   if (input.skill) edges.skill = input.skill;
   sendT += dt;

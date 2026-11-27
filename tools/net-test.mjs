@@ -11,6 +11,7 @@ const [url = 'ws://localhost:8080/net', name = 'Tester', cls = 'warrior', secs =
 const counts = {};
 on('hit', (t, o) => { if (o.src === G.player) counts.dealt = (counts.dealt || 0) + o.amount; if (t === G.player) counts.taken = (counts.taken || 0) + o.amount; });
 for (const t of ['spawn', 'despawn', 'telegraph', 'float', 'chat', 'deathScreen', 'lootWindow', 'levelup', 'parry', 'swing', 'strike']) on(t, () => { counts[t] = (counts[t] || 0) + 1; });
+on('float', (u, text) => { if (/^(Dodged|Blocked|Parry!|Guard broken!)$/.test(text)) counts[text] = (counts[text] || 0) + 1; });
 let lootM = null, lootAt = 0; on('lootWindow', (m) => { lootM = m; });
 // how long after your swing connects (here, predicted) the server's word on it arrives
 let lastAct = null, swingHitAt = 0; const lat = [];
@@ -50,6 +51,6 @@ console.log(`${name}: ${frames} frames; level ${p.level} xp ${p.xp} hp ${Math.ro
 console.log(`${name}: dealt ${Math.round(counts.dealt || 0)}, taken ${Math.round(counts.taken || 0)}; events ${JSON.stringify(counts)}`);
 console.log(`${name}: sees ${others.join(' ') || 'no one'}; rtt ${(NET.rtt * 1000).toFixed(0)} ms; quests ${Object.keys(p.quests).join(',')}`);
 if (lat.length) { lat.sort((a, b) => a - b); console.log(`${name}: hit confirmed ${lat.length}x after median ${lat[lat.length >> 1].toFixed(0)} ms (p90 ${lat[Math.floor(lat.length * 0.9)].toFixed(0)} ms)`); }
-const st = NET.stats; console.log(`${name}: NET welcome ${(st.welcome / 1024).toFixed(0)} KB in ${st.joinMs.toFixed(0)} ms; got ${(st.bytes / 1024 / ((performance.now() - t0) / 1000)).toFixed(1)} KB/s in ${st.msgs} msgs; netFrame avg ${(st.ms / st.frames).toFixed(2)} ms max ${st.maxMs.toFixed(1)} ms; interp ${NET.interp.toFixed(2)} starved ${NET.starved}`);
+const st = NET.stats; console.log(`${name}: blows judged here ${JSON.stringify(st.judged)}`); console.log(`${name}: NET welcome ${(st.welcome / 1024).toFixed(0)} KB in ${st.joinMs.toFixed(0)} ms; got ${(st.bytes / 1024 / ((performance.now() - t0) / 1000)).toFixed(1)} KB/s in ${st.msgs} msgs; netFrame avg ${(st.ms / st.frames).toFixed(2)} ms max ${st.maxMs.toFixed(1)} ms; interp ${NET.interp.toFixed(2)} starved ${NET.starved}`);
 console.log(`${name}: chat: ${chats.slice(-8).join(' | ')}`);
 process.exit(0);
