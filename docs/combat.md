@@ -104,30 +104,46 @@ lobbed, dodgeable), **ground** (a circle placed under the target that erupts aft
 Between moves, enemies keep their preferred distance: brawlers close in, skirmishers circle, casters and
 archers back away. A pack spreads around you instead of queueing in front.
 
+Enemies hit hard: a same-level creature's hit takes about a fifth of your health, so what you avoid is
+what keeps you alive. Each one is a small puzzle with a way in, built from a few tricks:
+
+- **An uneven wind-up** (`var`): some hold a swing a little longer or shorter each time. Watch the
+  release, not a rhythm.
+- **Guard breakers** (`guardBreak`): a kick or a shield bash knocks your raised shield aside. Roll it, or
+  parry it (the red mark over its head says a shield won't do).
+- **Missing has a price** (`missRecover`): a lunge or charge that finds no one leaves it open for longer.
+- **Enrage** (`enrage`): badly hurt, some fight faster and harder. Finish them, or get out.
+- **Fleeing** (`flee`): nearly beaten, some run for a few seconds. Chase, or let them go.
+- **Counters** (`counter`): a shield-bearer answers a hit on its shield at once.
+- **Leading shots** (`lead`): archers aim where you're going. Walking sideways isn't enough; roll.
+- **Pins** (`root`): a pounce that lands holds you for a moment, for the bite that follows.
+- **Flanks** (`when`): some answer you standing behind them.
+
 | Creature | Level | Role | Moves | How to beat it |
 | --- | --- | --- | --- | --- |
-| Greymane Wolf | 1-2 | skirmisher | quick **bite**; **lunge** from 4-8 m after a crouch | it circles: wait for the crouch, sidestep the lunge, hit it while it lands |
-| Old Greymane | 2-3 | pack leader | as the wolf, plus a **howl** that makes nearby wolves faster | kill it first |
-| Greymane Alpha (event) | 3 | boss | **pounce** into a two-bite combo, **howl** that calls two wolves at half health | parry the bites, dodge the pounce |
-| Thicket Boar / Sunmeadow Tusker | 2-5 | charger | **tusk swipe**; **charge** after pawing the ground: a long straight run | step aside; a boar that runs into a tree or rock is dazed |
-| Redmask Thug | 3-5 | brute | quick **jab**; big **club slam** (heavy, staggers you if it connects) | parry the jab, roll the slam, punish the recovery |
-| Redmask Cutpurse | 4-6 | duelist | **double stab**; hops back and **throws a knife**; poisoned blade | close in fast; block the knives |
-| Thornwick Scavenger | 4-6 | brute | **staff sweep**; **lobbed rock** at range | lobbed rocks are slow: sidestep |
-| Shorecrawler | 4-6 | tank | **claw pinch**; **shell bash** lunge; its shell shrugs off hits from the front | get to its sides or back (it turns slowly), or use heavy attacks |
-| Undercroft Rat | 3-4 | swarm | fast weak **nip** | sweep them with wide attacks |
-| Hollow Rat | 3-5 | swarm | **bite** that poisons; **spit** at range | don't let them surround you |
-| Rustclaw Digger | 6-8 | brawler | two-swing **pick combo** | parry the first swing, the second is slow |
-| Rustclaw Geomancer | 6-8 | caster | **cinder bolt**; **earth spikes**: a circle under you that erupts | keep moving; close the gap, it backs away |
-| Rustclaw Scout | 6-8 | archer | **arrow** after a visible draw; knife slash up close | strafe across its aim; it kites, so corner it |
-| Pinewatch Stalker | 5-7 | ambusher | long crouch, then a big **pounce**; bite | the pounce is slow to start: roll it |
-| Barrow Prowler | 7-9 | hunter | **double bite**; **pounce**; circles out of reach | parry the double bite |
-| Redmask Enforcer | 7-9 | knight | raises its **shield** against hits from the front; **shield bash**; **mace slam** | heavy attacks break the shield; flank it |
-| Barrow Risen | 7-8 | soldier | slow **overhead**; **two-cut combo**; some get back up once | patience: the overhead is easy to roll |
-| Redmask Firebrand (event) | 5 | leader | **torch swing**; **fire burst** around itself; **firebomb** thrown at the ground | get out of the burst ring, then punish |
-| Fennic the Quick (rare) | 6 | rogue | **dash strike** from range; **flurry** | parry the flurry |
-| Foreman Grizzik (boss) | 8 | boss | **pick sweep** combo; **ground slam** ring (unblockable); **charge**; calls diggers at half health | roll out of the slam, kill the diggers first |
-| Vex the Redmask (boss) | 9 | boss | four-cut **flurry**; **fan of knives**; **smoke bomb**: vanishes and reappears behind you | parry the flurry; turn around when the smoke goes up |
-| The Barrow King (event boss) | 10 | boss | **cleave** combo; **grave slam** ring; **grave grasp**: circles under everyone; raises risen | keep moving, punish the slam |
+| Greymane Wolf | 1-2 | skirmisher | quick, uneven **bite**; **lunge** from 4-8 m after a crouch | wait for the crouch, roll the lunge: it lands open |
+| Old Greymane | 2-3 | pack leader | as the wolf, plus a **howl** that hurries nearby wolves; enrages when hurt | kill it first |
+| Greymane Alpha (event) | 3 | boss | **pounce** into a two-bite combo; **calls the pack** at half health; enrages | parry the bites, roll the pounce |
+| Thicket Boar | 2-4 | charger | **tusk swipe**; **charge** after pawing the ground; enrages | roll the charge: it skids past, open (into a tree: dazed) |
+| Sunmeadow Tusker | 3-5 | charger | **tusk swipe**; **charges, wheels round and charges again** | survive the first, punish the second |
+| Redmask Thug | 3-5 | brute | **jab**; **club slam** held for an uneven moment; **kicks** a raised shield aside | parry the jab, roll the slam; don't just turtle |
+| Redmask Cutpurse | 4-6 | duelist | **stab** into a poisoned stab; **knives** thrown where you're going; flees when nearly beaten | close in; roll the knives; finish it before it runs |
+| Thornwick Scavenger | 4-6 | brute | wide **staff sweep**; **lobbed rock** that splashes | back off the sweep; sidestep the rocks |
+| Shorecrawler | 4-6 | tank | **claw pinch** combo; **shell bash**; a shell in front; a **tail sweep** at anyone behind | heavy blows crack the shell; hit its back, then roll out |
+| Undercroft Rat | 3-4 | swarm | erratic **nip** | wide swings |
+| Hollow Rat | 3-5 | swarm | festering **bite**; **bile spit** | don't let them surround you |
+| Rustclaw Digger | 6-8 | brawler | **pick combo**; a **blasting charge** with a long fuse; flees when nearly beaten | parry the first swing; get out of the circle |
+| Rustclaw Geomancer | 6-8 | caster | **cinder bolt**; **earth spikes** where you stood; **stone shove** up close | keep moving; close in, it backs away |
+| Rustclaw Scout | 6-8 | archer | **arrows** that lead you; a three-arrow **volley**; a knife up close | roll, don't stroll; corner it |
+| Pinewatch Stalker | 5-7 | ambusher | **pounce** that pins you, then **mauls**; bite | roll the pounce, then it's open |
+| Barrow Prowler | 7-9 | hunter | **double bite** that bleeds; **pounce**; enrages | parry the first bite |
+| Redmask Enforcer | 7-9 | knight | **shield** up between swings; **ripostes** a blocked hit; **shield bash** breaks your guard; **mace slam** | heavy blows break the shield; roll the bash; punish the slam |
+| Barrow Risen | 7-8 | soldier | **overhead** held for an uneven moment; **two-cut combo**; some get back up once | watch the overhead's fall, not a count |
+| Redmask Firebrand (event) | 5 | leader | **torch swing**; **fire burst** around itself; **firebomb** | get out of the ring, then punish |
+| Fennic the Quick (rare) | 6 | rogue | **dash strike**; **flurry**; flees when nearly beaten | roll the dash: it's open after |
+| Foreman Grizzik (boss) | 8 | boss | **pick sweep** combo; **ground slam** ring; **charge**; calls diggers at half health; enrages | roll out of the slam, kill the diggers first |
+| Vex the Redmask (boss) | 9 | boss | four-cut **flurry** (the last cut is slow: parry it); **fan of knives**; **smoke bomb**, then a **backstab** | parry the last cut; turn when the smoke goes up |
+| The Barrow King (event boss) | 10 | boss | **cleave** combo; **grave slam** ring; **grave grasp** circles under everyone; raises risen; enrages | keep moving, punish the slam |
 
 ## Simulated players
 

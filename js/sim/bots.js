@@ -259,7 +259,7 @@ function stepAway(b, yaw, dt, sp) {
 function react(b) {
   if (b.dead || staggered(b)) return;
   let threat = null;
-  for (const m of G.mobs) if (!m.dead && m.ai && m.ai.phase === 'windup' && m.ai.target === b) { const left = m.ai.move.windup - (G.t - m.ai.t0); if (!threat || left < threat.left) threat = { m, left, mv: m.ai.move }; }
+  for (const m of G.mobs) if (!m.dead && m.ai && m.ai.phase === 'windup' && m.ai.target === b) { const left = (m.ai.wu ?? m.ai.move.windup) - (G.t - m.ai.t0); if (!threat || left < threat.left) threat = { m, left, mv: m.ai.move }; }
   if (!threat) { if (b.blocking && G.t > (b.blockUntil || 0)) setBlock(b, false); return; }
   const { m, left, mv } = threat;
   if (b.readMove === m.ai.t0) return; // decided already
@@ -268,7 +268,7 @@ function react(b) {
   if (left > reactAt + 0.25 && left > 0.2) return;
   b.readMove = m.ai.t0;
   if (Math.random() > b.skill * 0.9) return; // didn't see it coming
-  const canBlock = mv.block !== false && (b.cls === 'warrior' || Math.random() < 0.4);
+  const canBlock = mv.block !== false && !mv.guardBreak && (b.cls === 'warrior' || Math.random() < 0.4);
   if (canBlock && Math.random() < 0.75) {
     // raise the block late enough to parry, if it's good
     const late = Math.random() < b.skill ? Math.max(0, left - 0.15) : 0;

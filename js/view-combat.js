@@ -55,15 +55,15 @@ function headMark(m, dur, color) {
   return add(s, dur, (k) => { s.position.set(m.pos.x, m.pos.y + h, m.pos.z); const z = 0.7 + 0.25 * Math.sin(k * 20); s.scale.set(z, z, 1); s.visible = !m.hidden && !m.dead; });
 }
 
-function onTelegraph(m, mv, at, spots) {
+function onTelegraph(m, mv, at, spots, wu) {
   if (!scene || !near(m.pos, 70)) return;
-  const dur = mv.windup;
+  const dur = wu ?? mv.windup;
   if (mv.kind === 'ring') fillCircle(() => m.pos, mv.radius, dur, mv.school === 'fire' ? 0xff5a1a : 0xff3a1a);
   else if (mv.kind === 'ground') {
     if (spots) for (const p of spots) fillCircle(() => p, mv.radius, dur, 0xb84aff);
     else fillCircle(() => (m.ai && m.ai.phase === 'windup' ? m.ai.at : at), mv.radius, dur, mv.school === 'fire' ? 0xff5a1a : 0xc89a3a);
   } else if (mv.kind === 'charge' || mv.kind === 'lunge') lane(m, mv.dist, (m.radius || 0.6) * 2 + 0.6, dur, undefined, mv);
-  if (mv.block === false) headMark(m, dur, 0xff3a2a);
+  if (mv.block === false || mv.guardBreak) headMark(m, dur, 0xff3a2a); // red: a shield won't stop it
   else if (mv.heavy) headMark(m, dur, 0xffb03a);
   if (mv.block === false || mv.heavy || mv.kind === 'charge') sfx('telegraph', { pos: m.pos, heavy: mv.heavy || mv.block === false, kind: m.def.model });
 }

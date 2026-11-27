@@ -43,7 +43,7 @@ export const SKIP = new Set([
   'node', 'poiseAt', 'specialAt', 'nextSwing', 'combatStart', 'lastCombat', 'lastManaSpend', 'lastStam',
 ]);
 /** Of these objects, only the parts the browser uses (a creature's AI: what it's doing, for its animation and telegraphs). */
-export const PICK = { ai: ['phase', 't0', 'until', 'move', 'at', 'target', 'spots', 'yaw'] };
+export const PICK = { ai: ['phase', 't0', 'until', 'move', 'at', 'target', 'spots', 'yaw', 'wu', 'missed'] };
 /** A player's own business: sent to them, not to everyone else. */
 export const OWNER_ONLY = new Set(['bag', 'quests', 'done', 'money', 'xp', 'prof', 'cds', 'potionCd', 'stats', 'res', 'maxRes', 'stam', 'maxStam',
   'equip', 'inCombat', 'gcdEnd', 'charging', 'autoAttack', 'combo', 'lastLightEnd', 'winded', 'tpSeq', 'knock', 'iframeUntil', 'iframeFrom', 'blockStart', 'vy']);

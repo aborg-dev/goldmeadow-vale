@@ -22,13 +22,13 @@ export function makeBrain(game, o = {}) {
       // ---- defence: read the wind-up
       const ai = t.ai, threat = ai && ai.phase === 'windup' && ai.target === p ? ai : null;
       if (threat && st.read !== threat.t0) {
-        const left = threat.move.windup - (G.t - threat.t0), react = 0.1 + (1 - skill) * 0.3;
+        const left = (threat.wu ?? threat.move.windup) - (G.t - threat.t0), react = 0.1 + (1 - skill) * 0.3;
         if (left <= react + 0.3) {
           st.read = threat.t0;
           if (Math.random() < skill * 0.95) {
             const mv = threat.move;
             const melee = p.cls === 'warrior';
-            if (mv.block !== false && (melee ? Math.random() < 0.7 : Math.random() < 0.25)) {
+            if (mv.block !== false && !mv.guardBreak && (melee ? Math.random() < 0.7 : Math.random() < 0.25)) {
               // block; good players raise it late, in the parry window
               const late = Math.random() < skill ? Math.max(0, left - 0.17) : 0;
               st.blockFrom = G.t + late; st.blockUntil = G.t + left + 0.25;

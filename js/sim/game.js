@@ -1200,6 +1200,8 @@ function updateObjects() {
 // ======================================================================
 // Player update
 // ======================================================================
+/** How fast you run (m/s; sprinting is 45% more). */
+export const PLAYER_SPEED = 8.5;
 export function updatePlayer(dt, input) {
   const p = G.player;
   p.inCombat = !p.dead && G.mobs.some(m => m.state === 'combat' && m.target === p);
@@ -1253,7 +1255,7 @@ export function updatePlayer(dt, input) {
       let rel = moveYaw - p.yaw; while (rel > Math.PI) rel -= Math.PI * 2; while (rel < -Math.PI) rel += Math.PI * 2;
       // (only while you face the crosshair: running free, you turn to go that way at full speed)
       const fwd = acting ? Math.cos(rel) : 1, back = fwd < -0.35;
-      let sp = 7.5 * (p.sprinting ? 1.45 : fwd >= 0 ? 1 - 0.12 * (1 - fwd) : 0.88 + 0.2 * fwd) * mult;
+      let sp = PLAYER_SPEED * (p.sprinting ? 1.45 : fwd >= 0 ? 1 - 0.12 * (1 - fwd) : 0.88 + 0.2 * fwd) * mult;
       if (p.swimming) sp *= 0.65;
       sp *= slowFactor(p);
       const step = sp * dt;

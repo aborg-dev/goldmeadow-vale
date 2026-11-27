@@ -30,7 +30,7 @@ export const MOVES = {
       { name: 'Thrust', hit: 0.26, total: 0.7, combo: 99, dmg: 1.6, arc: 50, reach: 3.1, stag: 24, stam: 14, slow: 0.3, swing: 'thrust', lunge: 1.2 },
     ],
     heavy: { name: 'Overhead Chop', hit: 0.5, total: 1.05, dmg: 2.2, arc: 70, reach: 3.0, stag: 45, stam: 26, slow: 0.15, swing: 'overhead', knock: 3, heavy: true },
-    block: { arc: 140, parry: 0.25, power: (L) => 8 + 3 * L, slow: 0.5, stamPer: 0.6 },
+    block: { arc: 140, parry: 0.25, power: (L) => 11 + 4 * L, slow: 0.5, stamPer: 0.55 },
     dodge: { kind: 'roll', dur: 0.55, iframes: [0.04, 0.42], dist: 5.2, stam: 18 },
   },
   mage: {
@@ -47,7 +47,7 @@ const isActor = (u) => u && (u.kind === 'player' || u.kind === 'bot');
 const kitOf = (u) => MOVES[u.cls] || MOVES.warrior;
 /** The damage one hit of this actor's weapon does (before the move's multiplier). */
 export function hitDamage(u) {
-  if (u.kind === 'player') return weaponDamage(u) * 0.75;
+  if (u.kind === 'player') return weaponDamage(u) * (u.cls === 'warrior' ? 0.85 : 0.75);
   return (8 + u.level * 5) * rand(0.85, 1.15) * 0.75; // bots: their old swing, spread over the combo
 }
 export function spellPower(u) { return u.kind === 'player' ? (u.stats.sp || 0) : u.level * 4; }
@@ -276,7 +276,7 @@ export function hitMob(src, m, mv, amount, o = {}) {
   const j = o.claimed && o.j ? o.j : judgeStrike(src, m, mv, amount, o);
   if (j.shell && src.kind === 'player') emit('float', m, 'Shell', 'miss');
   if (j.breaks) { stagger(m, 1.6); m.guarding = false; emit('float', m, 'Guard broken!', 'crit'); }
-  else if (j.blocked && src.kind === 'player') emit('float', m, 'Blocked', 'miss');
+  else if (j.blocked) { if (src.kind === 'player') emit('float', m, 'Blocked', 'miss'); if (m.ai) m.ai.countered = G.t; }
   // poise: enough hits in a short while stagger it
   if (!def.dummy && mv.stag) {
     const pm = m.maxPoise || 40;
@@ -359,6 +359,7 @@ export function judgeHit(m, tgt, move, amount) {
   const fromYaw = Math.atan2(m.pos.x - tgt.pos.x, m.pos.z - tgt.pos.z), front = Math.abs(angDiff(fromYaw, tgt.yaw)) < (kit ? kit.block.arc : 140) * D2R / 2;
   if (kit && tgt.blocking && front && move.block !== false) {
     if (G.t - tgt.blockStart <= kit.block.parry && move.parry !== false) return { r: 'parry' };
+    if (move.guardBreak) return { r: 'break' }; // a kick or a shove through the shield
     return tgt.stam >= blockCost(tgt, move, amount).cost ? { r: 'block' } : { r: 'break' };
   }
   return { r: 'hit' };
@@ -404,6 +405,7 @@ export function settleHit(m, tgt, move, amount, o, j) {
   strike(m, tgt, move.heavy ? 'crit' : 'hit', move.heavy ? 'heavy' : 'normal');
   if (move.knock) push(tgt, m, move.knock);
   if (move.heavy && isActor(tgt) && !tgt.dead) stagger(tgt, 0.6);
+  if (o.root && !tgt.dead) applyAura(tgt, { id: 'pinned', name: 'Pinned', icon: 'blood:#c88', debuff: true, dur: o.root, root: true, src: m });
   if (o.dot && !tgt.dead) removeAura(tgt, a => a.id === (o.dot.id || 'poison')); // one poison at a time (a new bite refreshes it)
   if (o.dot && !tgt.dead) applyAura(tgt, { id: o.dot.id || 'poison', name: o.dot.name || 'Poison', icon: 'poison:#7c4', debuff: true, dur: 9, tick: 3, dmg: amount * o.dot.k / 3, school: 'nature', src: m });
   return 'hit';
