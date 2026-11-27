@@ -13,6 +13,7 @@ const FILES = {
 };
 for (const f of ['EffectComposer', 'RenderPass', 'ShaderPass', 'UnrealBloomPass', 'OutputPass', 'Pass', 'MaskPass']) FILES[`examples/jsm/postprocessing/${f}.js`] = `addons/postprocessing/${f}.js`;
 for (const f of ['CopyShader', 'LuminosityHighPassShader', 'OutputShader', 'FXAAShader']) FILES[`examples/jsm/shaders/${f}.js`] = `addons/shaders/${f}.js`;
+FILES['examples/jsm/utils/BufferGeometryUtils.js'] = 'addons/utils/BufferGeometryUtils.js';
 
 const version = JSON.parse(readFileSync(join(src, 'package.json'), 'utf8')).version;
 rmSync(dst, { recursive: true, force: true });

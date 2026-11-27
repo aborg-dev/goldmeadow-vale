@@ -299,6 +299,7 @@ connection; `js/net/client.js` is the browser's side (playing the server's snaps
 
 Tools: `tools/sim-check.mjs` plays ten simulated minutes headless; `tools/balance.mjs` measures fights; both play
 through `tools/autoplay.mjs`, a simulated player that uses the same inputs as the keyboard and mouse.
+`tools/models.html` (served by `npm run dev`) shows every character and creature model side by side, to turn and inspect.
 
 The browser client (`js/`):
 

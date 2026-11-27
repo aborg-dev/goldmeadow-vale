@@ -2,6 +2,7 @@
 // procedural animation: walk/run cycles, idle breathing, attack swings, casting, flinches, death falls.
 import * as THREE from 'three';
 import { texturize } from './pixtex.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const matCache = new Map();
 function M(color, extra) {
@@ -15,6 +16,51 @@ function bx(sx, sy, sz, color, x = 0, y = 0, z = 0, extra) {
   m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = true; return m;
 }
 function pivot(x, y, z) { const g = new THREE.Group(); g.position.set(x, y, z); return g; }
+
+// ---- faceted low-poly parts. Each joint's pieces (rounded, tapered, many-sided) are merged into one
+// mesh with the colours painted on its vertices, so a detailed figure is still a handful of draws.
+const VMAT = texturize(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), 'fabric', 'local');
+const METAL = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: 0x16191d });
+const SKIN = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }); // (faces and hands: no cloth weave)
+const geoCache = new Map();
+const geo = (key, make) => { if (!geoCache.has(key)) geoCache.set(key, make()); return geoCache.get(key); };
+const SPH = (w = 10, h = 7) => geo('s' + w + h, () => new THREE.SphereGeometry(0.5, w, h));
+const HEMI = (w = 10, h = 4) => geo('h' + w + h, () => new THREE.SphereGeometry(0.5, w, h, 0, Math.PI * 2, 0, Math.PI / 2));
+const CYL = (rt, rb, ht, seg = 8, open = false) => geo(`c${rt},${rb},${ht},${seg},${open}`, () => new THREE.CylinderGeometry(rt, rb, ht, seg, 1, open));
+const CONE = (r, ht, seg = 6) => geo(`k${r},${ht},${seg}`, () => new THREE.ConeGeometry(r, ht, seg));
+const TOR = (r, t, seg = 12) => geo(`t${r},${t},${seg}`, () => new THREE.TorusGeometry(r, t, 4, seg));
+const CUBE = () => geo('b', () => new THREE.BoxGeometry(1, 1, 1));
+const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _sv = new THREE.Vector3(), _c = new THREE.Color();
+function piece(g0, color, p = [0, 0, 0], sc = 1, r = [0, 0, 0]) {
+  const g = g0.index ? g0.toNonIndexed() : g0.clone();
+  for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+  _m4.compose(_p.set(p[0], p[1], p[2]), _q.setFromEuler(_e.set(r[0], r[1], r[2])), typeof sc === 'number' ? _sv.setScalar(sc) : _sv.set(sc[0], sc[1], sc[2]));
+  g.applyMatrix4(_m4);
+  const n = g.attributes.position.count, col = new Float32Array(n * 3); _c.set(color);
+  for (let i = 0; i < n; i++) { col[i * 3] = _c.r; col[i * 3 + 1] = _c.g; col[i * 3 + 2] = _c.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+/** Pieces for one joint: add(geometry, colour, position, scale, rotation), then bake(onto) merges them. */
+class Parts {
+  constructor() { this.list = []; }
+  add(g, color, p, sc, r) { this.list.push(piece(g, color, p, sc, r)); return this; }
+  bake(onto, mat = VMAT) {
+    if (!this.list.length) return null;
+    const m = new THREE.Mesh(mergeGeometries(this.list), mat); m.castShadow = true; onto.add(m);
+    for (const g of this.list) g.dispose();
+    this.list = []; return m;
+  }
+}
+/** A flat blade (sword, dagger, axe edge) as a bevelled extruded outline, pointing along -y. */
+function bladeGeo(len, w, tip, thick) {
+  return geo(`bl${len},${w},${tip},${thick}`, () => {
+    const sh = new THREE.Shape();
+    sh.moveTo(-w / 2, 0); sh.lineTo(w / 2, 0); sh.lineTo(w / 2 * 0.85, -(len - tip)); sh.lineTo(0, -len); sh.lineTo(-w / 2 * 0.85, -(len - tip)); sh.lineTo(-w / 2, 0);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: true, bevelThickness: thick * 0.6, bevelSize: w * 0.18, bevelSegments: 1 });
+    g.translate(0, 0, -thick / 2); return g;
+  });
+}
 const shade = (c, k) => new THREE.Color(c).multiplyScalar(k).getHex();
 const lerp = (a, b, k) => a + (b - a) * k;
 const damp = (cur, target, rate, dt) => cur + (target - cur) * Math.min(1, rate * dt);
@@ -34,55 +80,66 @@ function bounce(x) {
 //  - A staff stands upright beside the caster, gripped a little below its middle.
 const GRIP_BLADE = -1.15, GRIP_STAFF = 1.05;
 function makeWeapon(type) {
-  const w = new THREE.Group();
+  const w = new THREE.Group(), P = new Parts(), steel = new Parts();
+  const wood = 0x5a3a1e, leather = 0x3a2416, brass = 0xb08a3a, iron = 0x8a8f96;
   if (type === 'sword') {
-    w.add(bx(0.1, 1.15, 0.035, 0xd8dee4, 0, -0.78, 0, { emissive: 0x15181c }));
-    w.add(bx(0.03, 1.0, 0.045, 0x9aa4ae, 0, -0.75, 0));
-    w.add(bx(0.44, 0.07, 0.11, 0xb08a3a, 0, -0.16, 0));
-    w.add(bx(0.07, 0.26, 0.07, 0x4a2a1a, 0, 0.02, 0));
-    w.add(bx(0.11, 0.11, 0.11, 0xb08a3a, 0, 0.17, 0));
+    steel.add(bladeGeo(1.12, 0.11, 0.2, 0.02), 0xdfe5ea, [0, -0.2, 0]);
+    steel.add(CUBE(), 0x9aa4ae, [0, -0.66, 0], [0.022, 0.8, 0.05]);                 // the fuller
+    P.add(CUBE(), brass, [0, -0.17, 0], [0.42, 0.06, 0.09]);                          // crossguard
+    for (const x of [-0.22, 0.22]) P.add(SPH(6, 4), brass, [x, -0.17, 0], 0.09);
+    P.add(CYL(0.04, 0.045, 0.26, 6), leather, [0, 0.0, 0]);                           // grip
+    for (const y of [-0.06, 0.02, 0.1]) P.add(TOR(0.045, 0.01, 6), 0x2a1a10, [0, y, 0], 1, [Math.PI / 2, 0, 0]);
+    P.add(SPH(7, 5), brass, [0, 0.17, 0], 0.11);                                      // pommel
     w.rotation.x = GRIP_BLADE;
   } else if (type === 'staff') {
-    const s = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 2.2, 6), M(0x6a4a2a)); s.castShadow = true; s.position.y = 0.25;
-    w.add(s);
-    for (const a of [0, 2.1, 4.2]) { const p = bx(0.04, 0.32, 0.04, 0x8a6a3a, Math.cos(a) * 0.09, 1.3, Math.sin(a) * 0.09); p.rotation.z = Math.cos(a) * 0.4; p.rotation.x = -Math.sin(a) * 0.4; w.add(p); }
+    P.add(CYL(0.035, 0.05, 2.2, 7), 0x6a4a2a, [0, 0.25, 0]);
+    for (const y of [-0.55, 0.15, 0.95]) P.add(TOR(0.05, 0.016, 7), brass, [0, y, 0], 1, [Math.PI / 2, 0, 0]);
+    P.add(SPH(7, 5), 0x7a5a32, [0, -0.86, 0], [0.09, 0.09, 0.09]);                    // foot knob
+    for (const a of [0, 2.1, 4.2]) P.add(CONE(0.03, 0.36, 5), 0x8a6a3a, [Math.cos(a) * 0.08, 1.3, Math.sin(a) * 0.08], 1, [-Math.sin(a) * 0.45, 0, Math.cos(a) * 0.45]); // claws round the orb
     const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.13, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(0x9ad0ff).multiplyScalar(2.2) }));
     orb.position.y = 1.45; w.add(orb); w.userData.orb = orb;
     const halo = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24, 1), new THREE.MeshBasicMaterial({ color: 0x9ad0ff, transparent: true, opacity: 0.25, depthWrite: false }));
     orb.add(halo);
     w.rotation.x = GRIP_STAFF;
   } else if (type === 'club') {
-    const s = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.05, 1.0, 6), M(0x5a3a1a)); s.position.y = -0.45; s.castShadow = true; w.add(s);
-    for (let i = 0; i < 3; i++) w.add(bx(0.05, 0.05, 0.12, 0x888888, Math.cos(i * 2) * 0.11, -0.7 - i * 0.08, Math.sin(i * 2) * 0.11));
+    P.add(CYL(0.13, 0.05, 1.0, 7), wood, [0, -0.45, 0]);
+    P.add(SPH(7, 5), shade(wood, 1.15), [0, -0.92, 0], [0.27, 0.2, 0.27]);
+    for (let i = 0; i < 5; i++) P.add(CONE(0.035, 0.12, 4), 0x888888, [Math.cos(i * 1.3) * 0.13, -0.62 - (i % 3) * 0.12, Math.sin(i * 1.3) * 0.13], 1, [Math.sin(i * 1.3) * 1.5, 0, -Math.cos(i * 1.3) * 1.5]);
+    P.add(CYL(0.055, 0.055, 0.2, 6), leather, [0, -0.02, 0]);
     w.rotation.x = GRIP_BLADE;
   } else if (type === 'dagger') {
-    w.add(bx(0.07, 0.55, 0.03, 0xc8d0d6, 0, -0.38, 0, { emissive: 0x111418 })); w.add(bx(0.24, 0.05, 0.08, 0x333333, 0, -0.1, 0));
-    w.add(bx(0.06, 0.16, 0.06, 0x3a2a1a, 0, 0.03, 0));
+    steel.add(bladeGeo(0.55, 0.08, 0.14, 0.018), 0xc8d0d6, [0, -0.12, 0]);
+    P.add(CUBE(), 0x333333, [0, -0.1, 0], [0.22, 0.04, 0.07]);
+    P.add(CYL(0.032, 0.036, 0.16, 6), leather, [0, 0.0, 0]); P.add(SPH(6, 4), 0x555555, [0, 0.1, 0], 0.07);
     w.rotation.x = GRIP_BLADE;
   } else if (type === 'pick') {
     // head lies in the swing plane (along z), points on both sides of the haft
-    w.add(bx(0.06, 1.0, 0.06, 0x6a4a2a, 0, -0.35, 0)); w.add(bx(0.08, 0.08, 0.75, 0x777777, 0, -0.82, 0));
-    w.add(bx(0.12, 0.12, 0.12, 0x555555, 0, -0.82, 0));
+    P.add(CYL(0.035, 0.04, 1.0, 6), wood, [0, -0.35, 0]);
+    P.add(CUBE(), 0x6a6a6a, [0, -0.82, 0], [0.12, 0.14, 0.18]);
+    for (const sgn of [-1, 1]) P.add(CONE(0.05, 0.36, 5), 0x7a7a7a, [0, -0.84, sgn * 0.27], 1, [sgn * Math.PI / 2 + sgn * 0.15, 0, 0]);
     w.rotation.x = GRIP_BLADE;
   } else if (type === 'axe') {
     // the cutting edge faces -z, which is the direction of the downward chop
-    w.add(bx(0.08, 1.3, 0.08, 0x5a3a1a, 0, -0.5, 0)); w.add(bx(0.06, 0.55, 0.6, 0x8a7a6a, 0, -1.0, -0.25)); w.add(bx(0.07, 0.6, 0.06, 0xc8c8c8, 0, -1.0, -0.56));
+    P.add(CYL(0.04, 0.045, 1.3, 6), wood, [0, -0.5, 0]);
+    steel.add(bladeGeo(0.5, 0.5, 0.06, 0.04), 0xb8bcc0, [0, -1.0, -0.1], 1, [Math.PI / 2, 0, Math.PI / 2]);
+    P.add(CUBE(), iron, [0, -1.0, 0], [0.1, 0.18, 0.14]);
     w.rotation.x = GRIP_BLADE;
   } else if (type === 'hammer') {
-    w.add(bx(0.07, 0.8, 0.07, 0x5a3a1a, 0, -0.3, 0)); w.add(bx(0.22, 0.22, 0.4, 0x555555, 0, -0.72, 0));
+    P.add(CYL(0.035, 0.04, 0.8, 6), wood, [0, -0.3, 0]);
+    P.add(CYL(0.12, 0.12, 0.42, 8), 0x5a5a5a, [0, -0.72, 0], 1, [Math.PI / 2, 0, 0]);
+    for (const sgn of [-1, 1]) P.add(CYL(0.13, 0.13, 0.04, 8), 0x8a8a8a, [0, -0.72, sgn * 0.21], 1, [Math.PI / 2, 0, 0]);
     w.rotation.x = GRIP_BLADE;
   }
+  P.bake(w); steel.bake(w, METAL);
   return w;
 }
 
 // Limb with two segments: returns { root, joint, end } where `end` sits at the tip of the lower segment.
-function limb(x, y, z, upLen, loLen, w, d, upColor, loColor, endColor, endSize) {
+// The pieces on each are added by the caller (rounded, tapered), then baked onto them.
+function limb(x, y, z, upLen, loLen) {
   const root = pivot(x, y, z);
-  root.add(bx(w, upLen + 0.04, d, upColor, 0, -upLen / 2, 0));
   const joint = pivot(0, -upLen, 0); root.add(joint);
-  joint.add(bx(w * 0.92, loLen, d * 0.92, loColor, 0, -loLen / 2, 0));
   const end = pivot(0, -loLen, 0); joint.add(end);
-  if (endColor !== undefined) end.add(bx(endSize[0], endSize[1], endSize[2], endColor, 0, endSize[3] || 0, endSize[4] || 0));
   return { root, joint, end };
 }
 
@@ -91,122 +148,213 @@ export function makeHumanoid(o = {}) {
   const skin = o.skin ?? 0xe0b08a, shirt = o.shirt ?? 0x6a6a6a, pants = o.pants ?? 0x443322, boot = o.boots ?? 0x3a2a1a;
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
   const hipY = gob ? 0.7 : 1.0, legLen = hipY;
-  const thigh = legLen * 0.5, shin = legLen * 0.42;
-  // legs (hip -> knee -> foot)
+  const thigh = legLen * 0.5, shin = legLen * 0.42, foot = legLen - thigh - shin;
+  const sk = shade(skin, 0.9), darkSkin = shade(skin, 0.72);
+  // ---- legs (hip -> knee -> foot): tapered thighs and shins, round knees, boots with a toe and a sole
   const legs = [];
   for (const s of [-1, 1]) {
-    const L = limb(s * 0.2, hipY, 0, thigh, shin, 0.27, 0.28, pants, shade(pants, 0.9));
-    L.end.add(bx(0.3, legLen - thigh - shin + 0.06, 0.4, boot, 0, -(legLen - thigh - shin) / 2 + 0.02, 0.06));
-    L.joint.add(bx(0.29, 0.12, 0.3, boot, 0, -shin + 0.06, 0)); // boot cuff
+    const L = limb(s * 0.19, hipY, 0, thigh, shin);
+    const up = new Parts(), lo = new Parts(), ft = new Parts();
+    up.add(SPH(), pants, [0, -0.02, 0], [0.3, 0.26, 0.3]);
+    up.add(CYL(0.15, 0.12, thigh, 8), pants, [0, -thigh / 2, 0]);
+    if (o.robe) up.add(CYL(0.2, 0.27, legLen * 0.62, 8), o.robe, [s * 0.02, -legLen * 0.29, 0]);
+    lo.add(SPH(8, 6), shade(pants, 0.92), [0, 0, 0.01], [0.24, 0.22, 0.24]);
+    lo.add(CYL(0.115, 0.1, shin, 8), shade(pants, 0.92), [0, -shin / 2, 0]);
+    lo.add(CYL(0.135, 0.125, 0.2, 8), boot, [0, -shin + 0.08, 0]);                         // boot shaft
+    lo.add(TOR(0.13, 0.03, 10), shade(boot, 1.25), [0, -shin + 0.18, 0], 1, [Math.PI / 2, 0, 0]); // its cuff
+    ft.add(SPH(9, 6), boot, [0, -foot / 2 + 0.03, 0.06], [0.26, foot + 0.1, 0.44]);
+    ft.add(SPH(8, 5), shade(boot, 0.9), [0, -foot / 2 + 0.01, 0.2], [0.22, foot, 0.22]); // toe
+    ft.add(CUBE(), 0x1e140c, [0, -foot + 0.02, 0.07], [0.25, 0.05, 0.46]);                 // sole
+    up.bake(L.root); lo.bake(L.joint); ft.bake(L.end);
     body.add(L.root); legs.push(L);
   }
-  if (o.robe) {
-    // robe skirt hangs from the hips; split in two so legs can move
-    for (const L of legs) L.root.add(bx(0.4, legLen * 0.55, 0.5, o.robe, 0, -legLen * 0.25, 0));
-  }
-  // torso (spine pivot at the hips)
+  // ---- torso (spine pivot at the hips): pelvis, waist, chest, a belt, a tunic's flared hem, a collar
   const torsoH = gob ? 0.7 : 0.9, torsoW = gob ? 0.7 : 0.8;
   const torso = pivot(0, hipY, 0); body.add(torso);
-  torso.add(bx(torsoW * 0.94, torsoH * 0.55, 0.43, shirt, 0, torsoH * 0.28, 0));            // waist
-  torso.add(bx(torsoW, torsoH * 0.5, 0.47, shirt, 0, torsoH * 0.72, 0.01));                // chest
-  torso.add(bx(torsoW + 0.05, 0.12, 0.5, 0x3a2a1a, 0, 0.08, 0));                           // belt
-  torso.add(bx(0.13, 0.1, 0.05, 0xc0a040, 0, 0.08, 0.26));                                  // buckle
-  if (o.robe) torso.add(bx(0.14, torsoH * 0.9, 0.04, shade(o.robe, 1.3), 0, torsoH * 0.5, 0.245));
+  const T = new Parts(), dz = 0.62; // (bodies are oval, deeper than they're wide... a little)
+  T.add(SPH(10, 6), pants, [0, 0.06, 0], [torsoW * 0.92, 0.34, 0.44]);
+  T.add(CYL(torsoW * 0.42, torsoW * 0.44, torsoH * 0.42, 10, true), shirt, [0, torsoH * 0.28, 0], [1, 1, dz + 0.1]); // (open: its rim would show)
+  T.add(SPH(10, 7), shirt, [0, torsoH * 0.64, 0.01], [torsoW * 1.04, torsoH * 0.72, 0.5]);
+  T.add(SPH(8, 6), shade(shirt, 1.06), [0, torsoH * 0.7, 0.12], [torsoW * 0.7, torsoH * 0.4, 0.3]);  // the chest's front
+  T.add(CYL(torsoW * 0.5, torsoW * 0.58, 0.3, 12, true), o.robe ?? shirt, [0, -0.04, 0], [1, 1, dz + 0.12]); // the hem
+  T.add(TOR(torsoW * 0.48, 0.05, 14), 0x3a2414, [0, 0.12, 0], [1, dz + 0.16, 1], [Math.PI / 2, 0, 0]);       // belt
+  T.add(CUBE(), 0xc8a040, [0, 0.12, 0.25], [0.13, 0.1, 0.05]); T.add(CUBE(), 0x3a2414, [0, 0.12, 0.27], [0.06, 0.05, 0.03]);
+  T.add(SPH(6, 4), 0x5a3a20, [torsoW * 0.34, 0.06, 0.12], [0.14, 0.16, 0.08]);                               // a pouch
+  if (o.robe) T.add(CUBE(), shade(o.robe, 1.3), [0, torsoH * 0.45, 0.26], [0.14, torsoH * 0.85, 0.04]);
+  else for (const s of [-1, 1]) T.add(CUBE(), shade(shirt, 0.8), [s * 0.06, torsoH * 0.78, 0.25], [0.025, torsoH * 0.3, 0.02]); // lacing
   const shY = torsoH - 0.08;
+  T.add(TOR(0.15, 0.04, 10), shade(shirt, 0.85), [0, shY + 0.03, 0], [1, 1, 1], [Math.PI / 2, 0, 0]);       // collar
+  T.add(CYL(0.09, 0.105, 0.2, 7), sk, [0, shY + 0.1, 0]);                                                  // neck
+  T.bake(torso);
+  // ---- arms: round shoulders, tapered upper arm and forearm, elbows, cuffs, hands with a thumb
   const armLen = gob ? 0.75 : 0.85, upArm = armLen * 0.5, foreArm = armLen * 0.42;
   const arms = [];
   for (const s of [-1, 1]) {
-    const A = limb(s * (torsoW / 2 + 0.13), shY, 0, upArm, foreArm, 0.22, 0.24, shirt, shade(shirt, 0.92), skin, [0.19, 0.2, 0.2, -0.06, 0]);
+    const A = limb(s * (torsoW / 2 + 0.07), shY, 0, upArm, foreArm);
+    const up = new Parts(), lo = new Parts(), hd = new Parts();
+    up.add(SPH(9, 6), shirt, [0, -0.03, 0], [0.22, 0.24, 0.23]);
+    up.add(CYL(0.1, 0.085, upArm, 8), shirt, [0, -upArm / 2, 0]);
+    if (o.shoulders) { up.add(HEMI(10, 4), o.shoulders, [s * 0.02, 0.03, 0], [0.42, 0.3, 0.42], [0, 0, -s * 0.3]); up.add(TOR(0.19, 0.025, 10), shade(o.shoulders, 0.7), [s * 0.02, 0.02, 0], 1, [Math.PI / 2, 0, 0]); }
+    lo.add(SPH(8, 5), shade(shirt, 0.95), [0, 0, 0], [0.18, 0.18, 0.18]);
+    lo.add(CYL(0.085, 0.07, foreArm, 8), o.gloves ? o.gloves : shade(shirt, 0.92), [0, -foreArm / 2, 0]);
+    lo.add(TOR(0.075, 0.022, 8), o.gloves ? shade(o.gloves, 1.2) : shade(shirt, 0.75), [0, -foreArm + 0.06, 0], 1, [Math.PI / 2, 0, 0]);
+    hd.add(SPH(8, 6), o.gloves ?? skin, [0, -0.07, 0.01], [0.13, 0.17, 0.1]);
+    hd.add(SPH(6, 4), o.gloves ?? sk, [s * -0.05, -0.05, 0.05], [0.05, 0.1, 0.05], [0.3, 0, s * 0.4]);       // thumb
+    up.bake(A.root); lo.bake(A.joint); hd.bake(A.end, o.gloves ? VMAT : SKIN);
     torso.add(A.root); arms.push(A);
-    if (o.shoulders) A.root.add(bx(0.38, 0.22, 0.42, o.shoulders, 0, 0.04, 0));
-    if (o.gloves) A.joint.add(bx(0.25, 0.16, 0.27, o.gloves, 0, -foreArm + 0.06, 0));
   }
+  // ---- head: a rounded skull, jaw and chin, ears, a nose, brows and a mouth; eyes that blink
   const head = pivot(0, shY + 0.13, 0); torso.add(head);
-  const hs = gob ? 0.55 : 0.5;
-  head.add(bx(0.2, 0.14, 0.2, skin, 0, 0.0, 0)); // neck
-  const hc = hs / 2 + 0.1;
-  head.add(bx(hs, hs, hs, skin, 0, hc, 0));
-  // face: eyes, brows, nose
-  head.add(bx(0.085, 0.085, 0.02, 0xffffff, -0.11, hc + 0.04, hs / 2 + 0.004));
-  head.add(bx(0.085, 0.085, 0.02, 0xffffff, 0.11, hc + 0.04, hs / 2 + 0.004));
-  const eyeL = bx(0.05, 0.06, 0.02, 0x1a120a, -0.11, hc + 0.035, hs / 2 + 0.012), eyeR = bx(0.05, 0.06, 0.02, 0x1a120a, 0.11, hc + 0.035, hs / 2 + 0.012);
-  head.add(eyeL, eyeR);
-  const brow = o.hair ?? shade(skin, 0.6);
-  head.add(bx(0.12, 0.035, 0.03, brow, -0.11, hc + 0.11, hs / 2 + 0.01)); head.add(bx(0.12, 0.035, 0.03, brow, 0.11, hc + 0.11, hs / 2 + 0.01));
-  head.add(bx(0.07, 0.1, 0.06, shade(skin, 0.92), 0, hc - 0.03, hs / 2 + 0.03));
-  head.add(bx(0.14, 0.025, 0.02, shade(skin, 0.6), 0, hc - 0.13, hs / 2 + 0.005));
-  if (gob) {
-    for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.45, 4), M(skin)); e.rotation.z = -s * Math.PI / 2.4; e.position.set(s * 0.42, hc + 0.06, 0); head.add(e); }
-    head.add(bx(0.12, 0.2, 0.2, skin, 0, hc - 0.04, hs / 2 + 0.08));
+  const hs = gob ? 0.55 : 0.5, hc = hs / 2 + 0.1, front = hs * 0.5;
+  const H = new Parts();
+  H.add(SPH(12, 9), skin, [0, hc + 0.02, 0], [hs * 0.98, hs * 1.08, hs * 1.02]);
+  H.add(SPH(10, 6), skin, [0, hc - 0.12, 0.05], [hs * 0.74, hs * 0.5, hs * 0.78]);                         // jaw
+  H.add(SPH(7, 5), sk, [0, hc - 0.2, front * 0.62], [0.16, 0.1, 0.12]);                                     // chin
+  for (const s of [-1, 1]) H.add(SPH(6, 5), sk, [s * hs * 0.5, hc + 0.01, -0.01], gob ? [0.06, 0.1, 0.08] : [0.07, 0.13, 0.09]); // ears
+  H.add(CONE(0.05, gob ? 0.26 : 0.13, 4), sk, [0, hc - 0.03, front + (gob ? 0.1 : 0.05)], 1, [Math.PI / 2, Math.PI / 4, 0]); // nose
+  H.add(SPH(6, 4), sk, [0, hc - 0.07, front + 0.03], [0.09, 0.05, 0.06]);
+  const brow = o.hair ?? darkSkin;
+  for (const s of [-1, 1]) H.add(CUBE(), brow, [s * 0.11, hc + 0.1, front * 0.9], [0.12, 0.035, 0.05], [0, 0, s * -0.12]);
+  H.add(CUBE(), shade(skin, 0.55), [0, hc - 0.13, front * 0.88], [0.13, 0.022, 0.03]);                      // mouth
+  if (gob) for (const s of [-1, 1]) H.add(CONE(0.11, 0.5, 4), skin, [s * 0.44, hc + 0.07, 0], 1, [0, 0, -s * Math.PI / 2.3]);
+  if (o.hair) {
+    H.add(SPH(12, 6), o.hair, [0, hc + 0.07, -0.025], [hs * 1.06, hs * 1.0, hs * 1.08]);                    // cap of hair (the face sits in front of it)
+    H.add(SPH(9, 6), o.hair, [0, hc - 0.02, -hs * 0.32], [hs * 0.98, hs * 0.85, hs * 0.5]);                 // the back
+    for (const s of [-1, 1]) H.add(SPH(6, 4), o.hair, [s * hs * 0.46, hc - 0.03, 0.02], [0.08, 0.2, 0.16]); // sideburns
+    H.add(SPH(8, 4), shade(o.hair, 1.08), [0.04, hc + hs * 0.42, front * 0.55], [hs * 0.8, 0.12, 0.2], [0.3, 0, 0.1]); // fringe
   }
-  if (o.hair) { head.add(bx(hs + 0.06, 0.16, hs + 0.06, o.hair, 0, hc + hs / 2, -0.02)); head.add(bx(hs + 0.06, hs * 0.7, 0.12, o.hair, 0, hc + 0.05, -hs / 2 - 0.02)); for (const s of [-1, 1]) head.add(bx(0.06, hs * 0.5, hs * 0.8, o.hair, s * (hs / 2 + 0.02), hc + 0.08, -0.04)); }
-  if (o.beard) { head.add(bx(hs * 0.9, 0.2, 0.12, o.beard, 0, hc - 0.17, hs / 2 + 0.03)); head.add(bx(hs * 0.5, 0.14, 0.1, o.beard, 0, hc - 0.3, hs / 2 + 0.02)); }
-  if (o.mask) head.add(bx(hs + 0.04, 0.2, hs + 0.04, o.mask, 0, hc + 0.03, 0));
-  if (o.helm) { head.add(bx(hs + 0.1, 0.24, hs + 0.1, o.helm, 0, hc + hs / 2 - 0.02, 0)); head.add(bx(0.08, 0.3, 0.08, o.helm, 0, hc + hs / 2 + 0.18, 0)); head.add(bx(0.06, 0.2, 0.06, o.helm, 0, hc + 0.02, hs / 2 + 0.05)); }
-  if (o.hat) { const h = new THREE.Mesh(new THREE.ConeGeometry(gob ? 0.4 : 0.42, gob ? 0.7 : 0.55, 8), M(o.hat)); h.position.y = hc + hs / 2 + (gob ? 0.32 : 0.25); h.rotation.x = -0.12; h.castShadow = true; head.add(h); head.add(bx(0.95, 0.05, 0.95, o.hat, 0, hc + hs / 2 + 0.01, 0)); }
+  if (o.beard) { H.add(SPH(9, 6), o.beard, [0, hc - 0.18, front * 0.55], [hs * 0.84, 0.28, 0.24]); H.add(CONE(0.12, 0.2, 6), o.beard, [0, hc - 0.34, front * 0.58], 1, [Math.PI, 0, 0]); H.add(SPH(7, 4), o.beard, [0, hc - 0.07, front * 0.86], [0.2, 0.05, 0.06]); }
+  if (o.mask) H.add(SPH(12, 5), o.mask, [0, hc - 0.06, 0.01], [hs * 1.05, hs * 0.42, hs * 1.08]);
+  if (o.helm) {
+    H.add(HEMI(12, 5), o.helm, [0, hc + 0.06, 0], [hs * 1.12, hs * 1.02, hs * 1.14]);
+    H.add(TOR(hs * 0.56, 0.03, 14), shade(o.helm, 0.75), [0, hc + 0.06, 0], [1, 1.03, 1], [Math.PI / 2, 0, 0]);
+    H.add(CUBE(), shade(o.helm, 0.85), [0, hc + 0.01, front + 0.04], [0.06, 0.2, 0.04]);                    // nasal guard
+    H.add(CYL(0.025, 0.04, 0.22, 5), shade(o.helm, 1.2), [0, hc + hs * 0.58 + 0.1, 0]);                     // crest spike
+  }
+  if (o.hat) {
+    H.add(CYL(gob ? 0.5 : 0.55, gob ? 0.5 : 0.55, 0.04, 14), o.hat, [0, hc + hs * 0.42, 0]);               // brim
+    H.add(CYL(0.08, gob ? 0.36 : 0.34, gob ? 0.4 : 0.32, 10), o.hat, [0, hc + hs * 0.42 + (gob ? 0.2 : 0.16), -0.02], 1, [-0.06, 0, 0]);
+    H.add(CONE(0.1, gob ? 0.36 : 0.3, 8), o.hat, [0.03, hc + hs * 0.42 + (gob ? 0.52 : 0.42), -0.1], 1, [-0.5, 0, 0.15]); // the bent tip
+    H.add(TOR(gob ? 0.33 : 0.31, 0.025, 12), shade(o.hat, 0.6), [0, hc + hs * 0.42 + 0.05, -0.01], 1, [Math.PI / 2, 0, 0]); // band
+  }
+  H.bake(head, SKIN);
+  // eyes: their own small mesh, so they can blink (scaled flat)
+  const eyes = pivot(0, hc + 0.045, front * 0.82); head.add(eyes);
+  const E = new Parts();
+  for (const s of [-1, 1]) { E.add(SPH(7, 5), 0xf4f0e8, [s * 0.1, 0, 0], [0.085, 0.07, 0.04]); E.add(SPH(6, 4), 0x2a1c10, [s * 0.1, -0.003, 0.016], [0.045, 0.055, 0.02]); }
+  E.bake(eyes, new THREE.MeshLambertMaterial({ vertexColors: true }));
   let cape = null;
   if (o.cape) {
     cape = pivot(0, torsoH - 0.05, -0.26); torso.add(cape);
-    const ch = torsoH + legLen * 0.7;
-    cape.add(bx(torsoW - 0.05, ch, 0.05, o.cape, 0, -ch / 2, 0));
+    const ch = torsoH + legLen * 0.7, C = new Parts();
+    const cg = geo('cape' + ch, () => { const b = new THREE.BoxGeometry(1, 1, 1, 3, 5, 1), pos = b.attributes.position; for (let i = 0; i < pos.count; i++) { const y = pos.getY(i), k = 0.5 - y; pos.setX(i, pos.getX(i) * (0.82 + k * 0.45)); pos.setZ(i, pos.getZ(i) - Math.cos(pos.getX(i) * 3) * 0.04 * k); } b.computeVertexNormals(); return b; });
+    C.add(cg, o.cape, [0, -ch / 2, 0], [torsoW - 0.05, ch, 0.05]);
+    C.add(TOR(0.06, 0.02, 8), 0xc8a040, [s3(torsoW), 0.02, 0.04]); C.add(TOR(0.06, 0.02, 8), 0xc8a040, [-s3(torsoW), 0.02, 0.04]);
+    C.bake(cape);
   }
   let weapon = null;
   const handR = arms[1].end, handL = arms[0].end;
   if (o.weapon) { weapon = makeWeapon(o.weapon); weapon.position.y -= 0.06; handR.add(weapon); }
   let shield = null;
   if (o.shield) {
-    // a round wooden shield with a rim and a boss, strapped to the left forearm
+    // a round wooden shield of planks, an iron rim and boss, rivets, strapped to the left forearm
     shield = new THREE.Group();
-    const face = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.06, 12), M(typeof o.shield === 'number' ? o.shield : 0x6a4a2a));
-    face.rotation.x = Math.PI / 2; face.castShadow = true; shield.add(face);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.035, 5, 14), M(0x6a6a72)); shield.add(rim);
-    const boss = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2), M(0x9a9aa2)); boss.rotation.x = Math.PI / 2; boss.position.z = 0.03; shield.add(boss);
+    const face = typeof o.shield === 'number' ? o.shield : 0x6a4a2a, S = new Parts();
+    S.add(CYL(0.42, 0.42, 0.06, 16), face, [0, 0, 0], 1, [Math.PI / 2, 0, 0]);
+    for (const x of [-0.2, 0, 0.2]) S.add(CUBE(), shade(face, 0.78), [x, 0, 0.032], [0.015, 0.8 - Math.abs(x) * 1.3, 0.01]);   // plank seams
+    S.add(TOR(0.42, 0.035, 18), 0x6a6a72, [0, 0, 0]);
+    S.add(HEMI(10, 4), 0x9a9aa2, [0, 0, 0.03], [0.22, 0.2, 0.22], [Math.PI / 2, 0, 0]);
+    for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; S.add(SPH(4, 3), 0xa0a0a8, [Math.cos(a) * 0.34, Math.sin(a) * 0.34, 0.035], 0.04); }
+    S.bake(shield);
     shield.position.set(-0.05, 0.12, 0.12); shield.rotation.y = 0; arms[0].joint.add(shield);
   }
-  const s = o.scale ?? 1; g.scale.setScalar(s);
+  const sc = o.scale ?? 1; g.scale.setScalar(sc);
   return {
-    kind: 'humanoid', group: g, body, torso, head, legs, arms, cape, weapon, shield, handL, handR, eyes: [eyeL, eyeR],
+    kind: 'humanoid', group: g, body, torso, head, legs, arms, cape, weapon, shield, handL, handR, eyes: [eyes],
     legL: legs[0].root, legR: legs[1].root, armL: arms[0].root, armR: arms[1].root,
-    height: (hipY + shY + 0.7) * s, hipY, phase: 0, deadT: 0, hurt: 0, blinkT: Math.random() * 4, look: 0, lookT: 0, caster: o.weapon === 'staff',
+    height: (hipY + shY + 0.7) * sc, hipY, phase: 0, deadT: 0, hurt: 0, blinkT: Math.random() * 4, look: 0, lookT: 0, caster: o.weapon === 'staff',
   };
 }
+const s3 = (w) => (w - 0.05) * 0.42;
 
 export function makeQuadruped(type, color, scale = 1) {
-  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
   if (type === 'rat') return makeRat(color, scale);
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
   const boar = type === 'boar';
   const legH = boar ? 0.5 : 0.7, bodyY = legH + (boar ? 0.45 : 0.3);
-  const dark = shade(color, 0.7), light = shade(color, 1.25);
+  const dark = shade(color, 0.7), light = shade(color, 1.25), belly = shade(color, boar ? 0.85 : 1.35);
   const trunk = pivot(0, bodyY, 0); body.add(trunk);
-  trunk.add(bx(boar ? 0.95 : 0.6, boar ? 0.85 : 0.55, boar ? 1.5 : 1.5, color, 0, 0, 0));
-  trunk.add(bx(boar ? 0.8 : 0.5, 0.1, boar ? 1.2 : 1.2, shade(color, 0.85), 0, boar ? -0.43 : -0.28, 0));
-  if (!boar) { trunk.add(bx(0.68, 0.64, 0.62, light, 0, 0.05, 0.45)); trunk.add(bx(0.4, 0.25, 0.5, light, 0, -0.32, 0.5)); } // ruff
-  else { trunk.add(bx(0.2, 0.25, 1.2, dark, 0, 0.5, 0)); for (let i = 0; i < 4; i++) trunk.add(bx(0.08, 0.18, 0.08, dark, 0, 0.66, -0.45 + i * 0.3)); }
-  const neck = pivot(0, boar ? 0.05 : 0.2, 0.8); trunk.add(neck);
-  const head = pivot(0, 0, 0.05); neck.add(head);
-  head.add(bx(boar ? 0.6 : 0.42, boar ? 0.55 : 0.42, 0.45, color, 0, 0, 0.15));
-  const snout = bx(boar ? 0.38 : 0.22, boar ? 0.3 : 0.18, 0.38, boar ? 0xb07a6a : dark, 0, boar ? -0.1 : -0.04, 0.5); head.add(snout);
-  head.add(bx(0.09, 0.07, 0.05, 0x111111, 0, boar ? -0.05 : 0.04, 0.69)); // nose
-  const jaw = pivot(0, boar ? -0.22 : -0.13, 0.3); head.add(jaw);
-  jaw.add(bx(boar ? 0.32 : 0.2, 0.08, 0.36, dark, 0, -0.02, 0.18));
-  if (!boar) for (const s of [-1, 1]) jaw.add(bx(0.03, 0.07, 0.03, 0xffffff, s * 0.07, 0.04, 0.33));
-  for (const s of [-1, 1]) {
-    head.add(bx(0.08, 0.08, 0.02, 0xffd040, s * 0.14, 0.1, 0.376));
-    head.add(bx(0.04, 0.07, 0.02, 0x111111, s * 0.14, 0.1, 0.388));
+  const Tr = new Parts();
+  if (boar) {
+    // a heavy barrel of a body, a hump of shoulders, a ridge of bristles down the spine
+    Tr.add(SPH(12, 8), color, [0, 0, -0.05], [1.0, 0.88, 1.6]);
+    Tr.add(SPH(10, 7), shade(color, 1.08), [0, 0.12, 0.42], [0.95, 0.9, 0.85]);
+    Tr.add(SPH(8, 5), belly, [0, -0.3, 0], [0.75, 0.3, 1.2]);
+    for (let i = 0; i < 9; i++) Tr.add(CONE(0.07, 0.26 - Math.abs(i - 3) * 0.02, 4), dark, [0, 0.46 + Math.sin(i / 8 * Math.PI) * 0.06, 0.62 - i * 0.16], 1, [-0.5, 0, 0]);
+  } else {
+    // a deep chest, a narrow waist, haunches; a ruff of fur round the neck and down the back
+    Tr.add(SPH(11, 8), color, [0, 0.03, 0.32], [0.6, 0.66, 0.78]);
+    Tr.add(SPH(10, 7), color, [0, 0.02, -0.18], [0.46, 0.48, 0.72]);
+    Tr.add(SPH(10, 7), shade(color, 0.95), [0, 0.05, -0.55], [0.52, 0.54, 0.56]);
+    Tr.add(SPH(8, 5), belly, [0, -0.22, 0.25], [0.42, 0.26, 0.6]);
+    for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2; Tr.add(CONE(0.1, 0.3, 4), light, [Math.cos(a) * 0.3, 0.15 + Math.sin(a) * 0.3, 0.6], 1, [-1.6 + Math.sin(a) * 0.4, 0, -Math.cos(a) * 0.5]); }
+    for (let i = 0; i < 5; i++) Tr.add(CONE(0.07, 0.2, 4), dark, [0, 0.32 - i * 0.02, 0.25 - i * 0.18], 1, [-1.0, 0, 0]);
   }
-  if (boar) { for (const s of [-1, 1]) { const t = bx(0.06, 0.24, 0.06, 0xeeeedd, s * 0.17, 0.05, 0.62); t.rotation.x = -0.4; head.add(t); } }
+  Tr.bake(trunk);
+  const neck = pivot(0, boar ? 0.05 : 0.2, 0.8); trunk.add(neck);
+  const Nk = new Parts();
+  Nk.add(CYL(boar ? 0.3 : 0.2, boar ? 0.38 : 0.26, 0.45, 9), color, [0, -0.02, -0.12], 1, [Math.PI / 2 - 0.5, 0, 0]);
+  Nk.bake(neck);
+  const head = pivot(0, 0, 0.05); neck.add(head);
+  const Hd = new Parts();
+  if (boar) {
+    Hd.add(SPH(10, 7), color, [0, 0, 0.12], [0.62, 0.56, 0.58]);
+    Hd.add(CYL(0.15, 0.22, 0.36, 8), 0xb07a6a, [0, -0.1, 0.45], [1, 1, 0.8], [Math.PI / 2, 0, 0]);         // the snout
+    Hd.add(CYL(0.16, 0.16, 0.05, 8), 0x9a5e52, [0, -0.1, 0.64], [1, 1, 0.75], [Math.PI / 2, 0, 0]);         // its disc
+    for (const sx of [-1, 1]) Hd.add(SPH(4, 3), 0x3a1a1a, [sx * 0.06, -0.1, 0.67], 0.05);                 // nostrils
+    for (const sx of [-1, 1]) Hd.add(CONE(0.04, 0.3, 5), 0xeeeedd, [sx * 0.17, -0.02, 0.56], 1, [-0.6, 0, sx * -0.35]); // tusks, curving up
+  } else {
+    Hd.add(SPH(10, 7), color, [0, 0.02, 0.12], [0.44, 0.42, 0.48]);
+    Hd.add(SPH(7, 5), light, [0, -0.06, 0.18], [0.36, 0.24, 0.36]);                                       // cheeks
+    Hd.add(CYL(0.08, 0.13, 0.4, 7), dark, [0, -0.05, 0.42], [1, 0.85, 1], [Math.PI / 2, 0, 0]);           // the muzzle
+    Hd.add(SPH(6, 4), 0x111111, [0, -0.02, 0.64], [0.1, 0.08, 0.08]);                                      // nose
+    Hd.add(CUBE(), shade(color, 0.85), [0, 0.12, 0.3], [0.2, 0.05, 0.2], [0.3, 0, 0]);                    // brow
+  }
+  for (const sx of [-1, 1]) { Hd.add(SPH(6, 4), boar ? 0x2a1a10 : 0xffd040, [sx * (boar ? 0.2 : 0.13), boar ? 0.1 : 0.08, boar ? 0.36 : 0.32], boar ? 0.06 : 0.07); if (!boar) Hd.add(SPH(4, 3), 0x111111, [sx * 0.135, 0.08, 0.35], 0.035); }
+  Hd.bake(head);
+  const jaw = pivot(0, boar ? -0.22 : -0.13, 0.3); head.add(jaw);
+  const Jw = new Parts();
+  Jw.add(CYL(0.06, boar ? 0.13 : 0.09, 0.34, 6), dark, [0, -0.02, 0.17], [1, 0.6, 1], [Math.PI / 2, 0, 0]);
+  if (!boar) for (const sx of [-1, 1]) Jw.add(CONE(0.025, 0.08, 4), 0xffffff, [sx * 0.06, 0.04, 0.3]);
+  Jw.bake(jaw);
   const ears = [];
-  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.ConeGeometry(0.08, boar ? 0.18 : 0.26, 4), M(dark)); e.position.set(s * 0.14, boar ? 0.33 : 0.3, 0.05); e.castShadow = true; head.add(e); ears.push(e); }
+  for (const sx of [-1, 1]) {
+    const e = pivot(sx * (boar ? 0.22 : 0.14), boar ? 0.25 : 0.24, boar ? 0.02 : 0.04); head.add(e);
+    const Er = new Parts(); Er.add(CONE(boar ? 0.1 : 0.085, boar ? 0.22 : 0.28, 4), dark, [0, boar ? 0.08 : 0.12, 0], [1, 1, 0.55], [0, 0, sx * (boar ? -0.7 : -0.15)]);
+    if (!boar) Er.add(CONE(0.05, 0.18, 4), 0xd8a8a0, [0, 0.1, 0.02], [1, 1, 0.4], [0, 0, sx * -0.15]);
+    Er.bake(e); ears.push(e);
+  }
   // legs: shoulder/hip -> knee/hock -> paw
   const legs = [];
   for (const [x, z, front] of [[-0.22, 0.55, true], [0.22, 0.55, true], [-0.22, -0.55, false], [0.22, -0.55, false]]) {
     const up = legH * 0.55, lo = legH * 0.45;
-    const L = limb(x * (boar ? 1.4 : 1), legH + 0.05, z, up, lo, front ? 0.17 : 0.19, front ? 0.18 : 0.22, color, dark, shade(dark, 0.7), [0.18, 0.08, 0.22, 0.02, 0.03]);
+    const L = limb(x * (boar ? 1.4 : 1), legH + 0.05, z, up, lo);
+    const U = new Parts(), Lo = new Parts(), F = new Parts();
+    U.add(CYL(front ? 0.12 : 0.15, 0.07, up * 1.15, 7), color, [0, -up * 0.45, front ? 0.01 : -0.03], [1, 1, front ? 1.1 : 1.35]);  // a muscled upper leg, tapering
+    Lo.add(CYL(0.065, 0.05, lo, 6), dark, [0, -lo / 2, 0]);
+    F.add(SPH(7, 4), shade(dark, 0.8), [0, 0.02, 0.04], [0.15, 0.09, 0.2]);
+    if (boar) F.add(CONE(0.05, 0.08, 4), 0x2a1a10, [0, -0.01, 0.12], 1, [Math.PI / 2, 0, 0]);                // a hoof
+    U.bake(L.root); Lo.bake(L.joint); F.bake(L.end);
     L.front = front; body.add(L.root); legs.push(L);
   }
   const tail = pivot(0, 0.15, -0.75); trunk.add(tail);
-  tail.add(bx(0.12, 0.12, boar ? 0.2 : 0.35, boar ? dark : color, 0, 0, -0.15));
-  const tail2 = pivot(0, 0, -0.32); tail.add(tail2); if (!boar) tail2.add(bx(0.14, 0.14, 0.4, light, 0, 0, -0.18));
+  const Tl = new Parts(); Tl.add(CYL(boar ? 0.04 : 0.09, boar ? 0.05 : 0.11, boar ? 0.25 : 0.4, 6), boar ? dark : color, [0, 0, boar ? -0.12 : -0.18], 1, [Math.PI / 2, 0, 0]);
+  Tl.bake(tail);
+  const tail2 = pivot(0, 0, boar ? -0.24 : -0.36); tail.add(tail2);
+  const T2 = new Parts();
+  if (boar) T2.add(CONE(0.06, 0.12, 4), 0x2a1a10, [0, 0, -0.04], 1, [-Math.PI / 2, 0, 0]);                 // a tuft
+  else { T2.add(SPH(8, 6), light, [0, -0.02, -0.2], [0.2, 0.2, 0.46]); T2.add(CONE(0.08, 0.2, 5), shade(light, 1.1), [0, -0.03, -0.46], 1, [-Math.PI / 2, 0, 0]); }
+  T2.bake(tail2);
   tail.rotation.x = boar ? 0 : 0.5;
   g.scale.setScalar(scale);
   return { kind: 'quad', group: g, body, trunk, neck, head, jaw, ears, legs, tail, tail2, boar, height: (bodyY + 0.6) * scale, bodyY, phase: 0, deadT: 0, hurt: 0, look: 0, lookT: 0 };
@@ -216,25 +364,37 @@ function makeRat(color, scale = 1) {
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
   const legH = 0.28, bodyY = legH + 0.18, dark = shade(color, 0.75), pink = 0xd89a9a;
   const trunk = pivot(0, bodyY, 0); body.add(trunk);
-  trunk.add(bx(0.42, 0.36, 0.85, color, 0, 0, 0)); trunk.add(bx(0.36, 0.3, 0.3, color, 0, 0.02, -0.5));
+  const Tr = new Parts();
+  Tr.add(SPH(10, 7), color, [0, 0.02, -0.05], [0.44, 0.38, 0.9]);
+  Tr.add(SPH(8, 6), color, [0, 0.04, -0.42], [0.42, 0.38, 0.45]);
+  Tr.add(SPH(7, 4), shade(color, 1.25), [0, -0.12, 0], [0.3, 0.14, 0.6]);
+  for (let i = 0; i < 4; i++) Tr.add(CONE(0.05, 0.12, 4), dark, [0, 0.2, 0.2 - i * 0.16], 1, [-1.2, 0, 0]);   // bristly back
+  Tr.bake(trunk);
   const neck = pivot(0, 0.04, 0.42); trunk.add(neck);
   const head = pivot(0, 0, 0); neck.add(head);
-  head.add(bx(0.3, 0.26, 0.3, color, 0, 0, 0.12));
-  head.add(bx(0.16, 0.14, 0.26, color, 0, -0.04, 0.36));
-  head.add(bx(0.07, 0.06, 0.04, pink, 0, -0.03, 0.5));
-  const jaw = pivot(0, -0.1, 0.25); head.add(jaw); jaw.add(bx(0.12, 0.05, 0.2, dark, 0, 0, 0.1));
-  jaw.add(bx(0.06, 0.06, 0.03, 0xffffee, 0, 0.03, 0.2));
-  for (const s of [-1, 1]) { head.add(bx(0.05, 0.05, 0.02, 0x111111, s * 0.09, 0.06, 0.27)); }
+  const Hd = new Parts();
+  Hd.add(SPH(9, 6), color, [0, 0, 0.1], [0.3, 0.26, 0.32]);
+  Hd.add(CONE(0.11, 0.3, 7), color, [0, -0.03, 0.34], [1, 0.85, 1], [Math.PI / 2, 0, 0]);
+  Hd.add(SPH(5, 4), pink, [0, -0.03, 0.5], 0.06);
+  for (const sx of [-1, 1]) { Hd.add(SPH(5, 4), 0x111111, [sx * 0.09, 0.06, 0.25], 0.05); for (const k of [-1, 1]) Hd.add(CUBE(), 0x2a2a2a, [sx * 0.1, -0.02 + k * 0.01, 0.42], [0.18, 0.006, 0.006], [0, sx * -0.3, k * 0.15]); } // eyes, whiskers
+  Hd.bake(head);
+  const jaw = pivot(0, -0.1, 0.25); head.add(jaw);
+  const Jw = new Parts(); Jw.add(CONE(0.05, 0.2, 5), dark, [0, 0, 0.1], [1, 0.5, 1], [Math.PI / 2, 0, 0]); Jw.add(CUBE(), 0xffffee, [0, 0.03, 0.18], [0.05, 0.05, 0.02]); Jw.bake(jaw);
   const ears = [];
-  for (const s of [-1, 1]) { const e = bx(0.14, 0.14, 0.04, pink, s * 0.12, 0.17, 0.06); head.add(e); ears.push(e); }
+  for (const sx of [-1, 1]) { const e = pivot(sx * 0.12, 0.14, 0.06); head.add(e); const Er = new Parts(); Er.add(CYL(0.08, 0.08, 0.02, 9), pink, [0, 0.05, 0], 1, [Math.PI / 2, 0, 0]); Er.bake(e); ears.push(e); }
   const legs = [];
   for (const [x, z, front] of [[-0.15, 0.3, true], [0.15, 0.3, true], [-0.15, -0.3, false], [0.15, -0.3, false]]) {
-    const L = limb(x, legH + 0.03, z, legH * 0.55, legH * 0.45, 0.09, 0.1, color, dark, pink, [0.1, 0.04, 0.14, 0.01, 0.03]);
+    const L = limb(x, legH + 0.03, z, legH * 0.55, legH * 0.45);
+    const U = new Parts(), Lo = new Parts(), F = new Parts();
+    U.add(CYL(0.05, 0.04, legH * 0.55, 5), color, [0, -legH * 0.27, 0]); Lo.add(CYL(0.04, 0.03, legH * 0.45, 5), dark, [0, -legH * 0.22, 0]);
+    F.add(SPH(5, 3), pink, [0, 0.01, 0.03], [0.1, 0.05, 0.14]);
+    U.bake(L.root); Lo.bake(L.joint); F.bake(L.end);
     L.front = front; body.add(L.root); legs.push(L);
   }
   const tail = pivot(0, -0.05, -0.62); trunk.add(tail);
-  tail.add(bx(0.06, 0.06, 0.5, pink, 0, 0, -0.25));
-  const tail2 = pivot(0, 0, -0.5); tail.add(tail2); tail2.add(bx(0.05, 0.05, 0.5, pink, 0, 0, -0.25));
+  const Tl = new Parts(); Tl.add(CYL(0.025, 0.04, 0.5, 5), pink, [0, 0, -0.25], 1, [Math.PI / 2, 0, 0]); Tl.bake(tail);
+  const tail2 = pivot(0, 0, -0.5); tail.add(tail2);
+  const T2 = new Parts(); T2.add(CYL(0.012, 0.025, 0.5, 5), pink, [0, 0, -0.25], 1, [Math.PI / 2, 0, 0]); T2.bake(tail2);
   tail.rotation.x = 0.15;
   g.scale.setScalar(scale);
   return { kind: 'quad', group: g, body, trunk, neck, head, jaw, ears, legs, tail, tail2, boar: false, rat: true, height: (bodyY + 0.4) * scale, bodyY, phase: 0, deadT: 0, hurt: 0, look: 0, lookT: 0 };
@@ -257,25 +417,39 @@ export function makeDummy() {
 
 export function makeCrab(color, scale = 1) {
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
-  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.8, 9, 6), M(color)); shell.scale.set(1.2, 0.5, 0.95); shell.position.y = 0.7; shell.castShadow = true; body.add(shell);
-  const top = new THREE.Mesh(new THREE.SphereGeometry(0.55, 7, 4), M(shade(color, 1.2))); top.scale.set(1.2, 0.45, 0.9); top.position.y = 0.88; body.add(top);
+  const B = new Parts(), shell2 = shade(color, 1.2), under = 0xd8a060;
+  B.add(SPH(14, 8), color, [0, 0.7, 0], [1.95, 0.8, 1.55]);
+  B.add(SPH(12, 6), shell2, [0, 0.86, -0.02], [1.35, 0.5, 1.0]);
+  for (let i = -2; i <= 2; i++) B.add(CONE(0.07, 0.18, 4), shade(color, 0.8), [i * 0.3, 0.98 - Math.abs(i) * 0.06, 0.1 - Math.abs(i) * 0.05], 1, [-0.3, 0, -i * 0.25]);  // knobs along the shell
+  B.add(SPH(10, 5), under, [0, 0.56, 0], [1.7, 0.36, 1.35]);
+  for (const sx of [-1, 1]) { B.add(CYL(0.035, 0.045, 0.3, 5), 0x2a2a2a, [sx * 0.25, 1.03, 0.52]); B.add(SPH(6, 5), 0x111111, [sx * 0.25, 1.22, 0.52], 0.13); }  // eyes on stalks
+  B.bake(body);
   const legs = [];
   for (let i = 0; i < 6; i++) {
     const s = i < 3 ? -1 : 1, k = i % 3;
     const L = pivot(s * 0.75, 0.6, -0.35 + k * 0.35);
-    const a = bx(0.5, 0.1, 0.1, 0xd8a060, s * 0.22, 0.05, 0); a.rotation.z = s * 0.4; L.add(a);
-    const kn = pivot(s * 0.45, 0.15, 0); L.add(kn);
-    const b = bx(0.55, 0.08, 0.08, 0xc89050, s * 0.22, -0.2, 0); b.rotation.z = s * -0.9; kn.add(b);
+    const P = new Parts();
+    // out and up to the knee, then out and down to a point
+    P.add(CYL(0.05, 0.075, 0.55, 6), shade(color, 0.75), [s * 0.25, 0.1, 0], 1, [0, 0, -s * (Math.PI / 2 - 0.4)]);
+    P.add(SPH(6, 4), shade(color, 0.65), [s * 0.47, 0.2, 0], 0.11);
+    P.bake(L);
+    const kn = pivot(s * 0.47, 0.2, 0); L.add(kn);
+    const Q = new Parts(); Q.add(CONE(0.055, 0.62, 6), shade(color, 0.85), [s * 0.14, -0.28, 0], 1, [0, 0, -s * (Math.PI / 2 + 1.1)]); Q.bake(kn);
     body.add(L); legs.push(L);
   }
   const claws = [];
-  for (const s of [-1, 1]) {
-    const C = pivot(s * 0.55, 0.75, 0.6);
-    C.add(bx(0.18, 0.18, 0.6, color, 0, 0, 0.3)); C.add(bx(0.4, 0.3, 0.5, 0xd8703a, 0, 0, 0.75));
-    const pin = pivot(0, 0.1, 0.95); pin.add(bx(0.36, 0.12, 0.4, 0xe08048, 0, 0, 0.18)); C.add(pin); C.userData.pin = pin;
-    C.rotation.y = s * -0.4; body.add(C); claws.push(C);
+  for (const sx of [-1, 1]) {
+    const C = pivot(sx * 0.55, 0.75, 0.6);
+    const P = new Parts();
+    P.add(CYL(0.09, 0.11, 0.6, 6), color, [0, 0, 0.3], 1, [Math.PI / 2, 0, 0]);
+    P.add(SPH(9, 6), 0xd8703a, [0, 0, 0.78], [0.44, 0.34, 0.56]);
+    for (let i = 0; i < 3; i++) P.add(CONE(0.03, 0.08, 4), 0xf0a060, [sx * 0.12, 0.1, 0.65 + i * 0.1], 1, [0, 0, -sx * 0.5]);
+    P.bake(C);
+    const pin = pivot(0, 0.1, 0.95);
+    const Q = new Parts(); Q.add(CONE(0.12, 0.45, 5), 0xe08048, [0, 0, 0.2], [1.3, 0.6, 1], [Math.PI / 2, 0, 0]); Q.bake(pin);
+    C.add(pin); C.userData.pin = pin;
+    C.rotation.y = sx * -0.4; body.add(C); claws.push(C);
   }
-  for (const s of [-1, 1]) { body.add(bx(0.06, 0.3, 0.06, 0x222222, s * 0.25, 1.05, 0.5)); body.add(bx(0.12, 0.12, 0.12, 0x111111, s * 0.25, 1.22, 0.5)); }
   g.scale.setScalar(scale);
   return { kind: 'crab', group: g, body, legs, claws, height: 1.4 * scale, phase: 0, deadT: 0, hurt: 0 };
 }
@@ -310,7 +484,7 @@ function animDeathPose(m, k) {
     m.arms[0].root.rotation.set(-2.6 * ease(k), 0, -0.4 * k); m.arms[1].root.rotation.set(-2.4 * ease(k), 0, 0.5 * k);
     m.arms[0].joint.rotation.x = -0.3 * k; m.arms[1].joint.rotation.x = -0.5 * k;
     m.legs[0].root.rotation.x = -0.15 * k; m.legs[1].root.rotation.x = 0.1 * k; m.legs[0].joint.rotation.x = 0.5 * k; m.legs[1].joint.rotation.x = 0.2 * k;
-    for (const e of m.eyes) e.scale.y = 0.015;
+    for (const e of m.eyes) e.scale.y = 0.2;
   } else if (m.kind === 'quad') {
     m.body.rotation.z = Math.PI / 2 * bounce(k);
     m.body.position.y = lerp(0, 0.18, ease(k));
@@ -436,7 +610,7 @@ function animHumanoid(m, dt, st, t, sp) {
   }
   m.blinkT -= dt;
   const blink = m.blinkT < 0.12; if (m.blinkT < 0) m.blinkT = 2 + Math.random() * 4;
-  for (const e of m.eyes) e.scale.y = blink ? 0.015 : 0.06;
+  for (const e of m.eyes) e.scale.y = blink ? 0.2 : 1;
   // apply with smoothing
   const r = 18;
   armL.root.rotation.x = damp(armL.root.rotation.x, aLx, r, dt); armR.root.rotation.x = damp(armR.root.rotation.x, aRx, st.attack >= 0 ? 40 : r, dt);
