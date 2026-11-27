@@ -45,16 +45,44 @@ The repo includes a workflow (`.github/workflows/pages.yml`) that publishes the 
 All paths are relative, so the game works under the `/<repo>/` subpath. Saves are kept per browser and site, so progress
 from `localhost` doesn't carry over to the hosted version. Controllers work too, since Pages is served over HTTPS.
 
+## Combat
+
+Fights are aimed and physical, in the spirit of Valheim (the full design is in [docs/combat.md](docs/combat.md)).
+Click the game to capture the mouse; the crosshair is where you attack. Enemies telegraph what they're about to
+do: a wind-up you learn to read, a circle filling on the ground where something will land, a lane in front of
+a charger, a red **!** over an attack you can't block. Every hit can be avoided by blocking, parrying or rolling,
+and stamina pays for all of it. Wear an enemy's poise down (or parry it) and it's **staggered**: it reels for a
+moment and takes double damage.
+
+- **Warrior** (sword and shield): a three-hit combo, a heavy overhead chop that breaks shields and shells, a
+  shield block (raise it just before a hit lands to parry), and a roll. Skills: Charge, Battle Shout, Rend, Second
+  Wind, Thunder Clap, Execute.
+- **Mage** (staff): firebolts that fly where you aim (hold to charge a fireball), a piercing Frost Shard, a ward
+  that blocks and parries like a weaker shield, and a blink instead of a roll. Casting slows you, so keep moving.
+  Skills: Arcane Ward, Flame Burst, Mana Surge, Frost Nova, Pyroblast (aim a meteor at the ground).
+
+Every creature fights its own way: wolves circle and lunge, boars paw the ground and charge in a straight line
+(and are dazed if they hit a tree), crabs shrug off hits from the front, enforcers hide behind shields,
+geomancers mark the ground before stone erupts, archers draw before they loose. Simulated players fight by the
+same rules, each with a skill level of their own. `node tools/balance.mjs` pits a simulated player of three
+skill levels, both classes, against every creature at its level and reports how often it wins, how long it
+takes and how much health it costs.
+
 ## Controls
 
 | Key | Action |
 |---|---|
-| W/S, A/D, Q/E | Move, turn, strafe (A/D strafe while holding right mouse) |
-| Space / R | Jump / autorun |
-| Left-drag / Right-drag | Orbit camera / steer character (both buttons = run) |
-| Left-click / Right-click | Select / attack, talk, loot, collect |
-| Tab, F | Next enemy, start auto-attack |
-| 1–7 | Abilities |
+| Click the game | Capture the mouse: it turns the camera and aims (Alt or Esc frees it) |
+| W A S D | Move (relative to the camera) |
+| Shift / R | Sprint / autorun |
+| Left click | Attack (combo); mage: firebolt, hold to charge a fireball |
+| Right click (hold) | Block / ward; just before a hit lands, it parries |
+| Middle click / F | Heavy attack; mage: Frost Shard |
+| Ctrl, or Space while blocking | Dodge roll; mage: blink |
+| Space | Jump |
+| E | Use: talk, loot, collect (under the crosshair, or nearest) |
+| 1–6 | Skills, aimed with the crosshair |
+| Mouse wheel | Zoom |
 | B C L M K H | Bags, Character, Quest log, Map, Professions, Help |
 | O / Esc | Settings: graphics, volumes, interface, camera controls (Esc opens them when nothing else is open) |
 | G | Toggle graphics quality (bloom, grass, shadow detail) |
@@ -107,25 +135,31 @@ The city has 10 quests and new vendors. Its quests ask you to tour the landmarks
 Undercroft rats, find a lost cat, track down a thief, and finally become *Champion of Valcrest*.
 
 Citizens run errands and chat, guards patrol, kids play tag, pigeons scatter, and the cathedral bells ring. Talk
-to any guard (right-click) for directions, which marks the destination on your minimap and map.
+to any guard (E) for directions, which marks the destination on your minimap and map.
 
 ## Voices
 
-Every spoken line comes pre-recorded with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), an open neural
-text-to-speech model, rendered offline into small Opus clips under `audio/voice/` (about 2.6 MB for all 144 lines).
+Every spoken line comes pre-recorded with [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS), an open neural
+text-to-speech model, rendered offline into small Opus clips under `audio/voice/`. Each speaker is described in
+words, for example *"an old Scottish quarry foreman: loud, gravelly and agitated"*. Qwen3-TTS's voice design model
+makes a voice to match, once per character, and its cloning model then voices every one of their lines in that
+voice, so each character sounds like themselves, the same in every line, and reads with expression.
 
-- **Who speaks:** quest givers read their greeting and quest text, guards give directions, and citizens, kids, and
-  the bard speak their small talk. Each character has their own voice (the cast is in `tools/voice-lines.mjs`).
+- **Who speaks:** quest givers read their greeting and quest text, shopkeepers greet you, guards give directions,
+  and citizens, kids, and the bard speak their small talk. The descriptions are in `DESIGN` in
+  `tools/voice-lines.mjs` (shopkeepers' come from their trade, plus an age and accent of their own).
 - **Loading:** clips load only when a line is first spoken. Music and ambience dip while someone talks.
 - **Controls:** the speaker icon in a dialog replays or stops the line, **V** turns voices on or off, and mute
   silences them.
 - **Fallback:** a line without a recording, or whose text changed since it was recorded, falls back to the browser's
   speech synthesis.
 
-**Re-recording after editing dialogue:** run `npm run voices`. It needs `uv` and `ffmpeg`, plus the model files in
-`tools/.tts/` (`kokoro-v1.0.onnx` and `voices-v1.0.bin` from the
-[kokoro-onnx releases](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0)). Only new or
-changed lines are rendered, and the whole set takes under a minute on a desktop CPU.
+**Re-recording after editing dialogue:** run `npm run voices`. Only new or changed lines are rendered. It runs on
+the GPU and needs `uv` and `ffmpeg`; set it up once with `npm run voices:setup` (PyTorch for AMD GPUs and
+Qwen3-TTS in `tools/.tts/qwen-venv`; the models download on first use). On a Radeon RX 6800 XT designing the voices
+takes about half a minute each (once; they're kept in `tools/.tts/qwen-refs/`), and voicing takes about 7-11
+seconds per second of speech, so the whole game takes a couple of hours and a single changed line about a minute. `npm run voices:kokoro` still renders the older, much faster [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M)
+voices (`tools/gen-voices.py`, on the CPU, in under a minute).
 
 ## Professions
 
@@ -165,7 +199,7 @@ quest at the hubs, rest after fights, die and run back from the graveyard, level
 in General. They leave alone mobs you've tagged (gray nameplates mean someone else tagged that mob).
 If you're losing a fight, a nearby player may jump in to help, and the kill still counts for you.
 Press **Enter** to talk to them; try `/wave`, `/dance`, `/cheer`, or `/g <message>` for General.
-Right-click a player to wave. Max-level characters occasionally log off and are replaced by new low-level ones.
+Press E at a player to wave. Max-level characters occasionally log off and are replaced by new low-level ones.
 
 ## Controller
 
@@ -181,13 +215,14 @@ detects, its mapping, and live button and stick values. The character screen sho
 
 | Button | Action |
 |---|---|
-| Left stick / Right stick | Move (you face where the camera looks) / camera |
-| A / B | Jump / back, close, cancel, clear target |
-| X / Y | Interact (talk, loot, collect, or attack) / target next enemy |
-| RT, LT, D-pad ↑→↓←, RB | Abilities 1–7 |
+| Left stick / Right stick | Move / camera and aim |
+| RT / LT / RB | Attack (hold to charge, mage) / block, parry / heavy attack |
+| B | Dodge roll (mage: blink); in menus: back. LB + B opens settings |
+| A / X | Jump / use: talk, loot, collect |
+| D-pad ↑→↓←, Y, LB + A | Skills 1–6 |
 | LB + D-pad | Character / Bags / Map / Quest log |
 | Start / Back | Bags / Quest log (Back switches windows when menus are open) |
-| L3 / R3 | Autorun / reset camera |
+| L3 / LB + L3 / R3 | Sprint / autorun / reset camera |
 
 When a window is open, the D-pad moves a highlight and A selects (for bag and gear slots, A means use or equip).
 
@@ -202,7 +237,9 @@ multiplayer server.
 The simulation (`js/sim/`):
 
 - `data.js` holds classes, abilities, items, mobs, spawns, NPCs, and quests. Tune balance here.
-- `game.js` holds units, combat, mob AI, abilities, quests, loot, inventory, projectiles, and save/load.
+- `game.js` holds units, damage and auras, the player and mob updates, quests, loot, inventory, and save/load.
+- `combat.js` is action combat: stamina, attacks and their hit shapes, blocks, parries, dodges, poise and stagger, aimed shots, and the class skills.
+- `mobai.js` is how enemies fight: each creature's moves (wind-up, strike, recovery), and how it keeps its distance.
 - `terrain.js` holds the terrain height, water, roads, regions, and the collision shapes.
 - `bots.js` holds the simulated players: AI, chat, and reactions.
 - `crafting.js` holds the professions: herb and ore nodes, gathering, skill-ups, trainers, and crafting.
@@ -212,10 +249,14 @@ The simulation (`js/sim/`):
 - `city.js` holds Valcrest's population (citizens, guards, kids, bard), their homes and daily round, and routing along the streets.
 - `events.js` is how the simulation reports what happens.
 
+Tools: `tools/sim-check.mjs` plays ten simulated minutes headless; `tools/balance.mjs` measures fights; both play
+through `tools/autoplay.mjs`, a simulated player that uses the same inputs as the keyboard and mouse.
+
 The browser client (`js/`):
 
 - `main.js` holds the renderer, input, camera, the main loop, and character creation.
 - `view.js` gives units and objects their models, animates them, draws spell effects, and turns simulation events into sounds and UI.
+- `view-combat.js` draws fights: telegraphs on the ground and over heads, staggers, parries, blasts, and camera shake.
 - `view-city.js` holds Valcrest's decoration: the statue, pigeons, fountain spray, bells, and fireworks.
 - `world.js` builds the terrain mesh, vegetation, buildings, and the map image, and registers their collision shapes.
 - `halls.js` builds the buildings with several floors you can climb (the Keep and the Spire).
@@ -236,6 +277,6 @@ The browser client (`js/`):
 Tools and vendored code:
 
 - `tools/sim-check.mjs` (`npm run sim-check`) checks that `js/sim/` imports nothing from the client, then plays ten minutes of the game headless in Node and reports what happened.
-- `tools/voice-lines.mjs` and `tools/gen-voices.py` collect every spoken line and render them with Kokoro TTS.
+- `tools/voice-lines.mjs` collects every spoken line and its speaker's voice; `tools/gen-voices-qwen.py` renders them with Qwen3-TTS (`tools/gen-voices.py` with Kokoro).
 - `tools/model-viewer.html` is a dev page that shows every character model in every pose. Open `http://localhost:8000/tools/model-viewer.html?model=mage&view=side` to check animations and weapon grips. It isn't deployed.
 - `vendor/three/` holds the vendored three.js build and post-processing add-ons (`tools/vendor-three.mjs` refreshes it).
