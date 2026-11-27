@@ -115,7 +115,7 @@ takes and how much health it costs.
 
 | Key | Action |
 |---|---|
-| Click the game | Capture the mouse: it turns the camera and aims (Alt or Esc frees it) |
+| Mouse | Turns the camera and aims. A window or the menu (Esc) shows the cursor; closing it takes you back |
 | W A S D | Move, relative to the camera: you turn and run that way. While blocking, attacking or casting you keep facing the crosshair, and A/D sidestep, S backs up |
 | Shift / R | Sprint / autorun |
 | Left click | Attack (combo), where the crosshair is. Mage: firebolt, hold to charge a fireball |
@@ -125,6 +125,7 @@ takes and how much health it costs.
 | Space | Jump |
 | E | Use: talk, loot, collect (under the crosshair, or nearest) |
 | 1–6 | Skills, aimed with the crosshair |
+| 1–9 / E / Q in a window | Loot, conversations, vendors, the death screen: pick a choice / the main button (Take All, Accept, Complete Quest, Release Spirit) / back |
 | Mouse wheel | Zoom |
 | B C L M K H | Bags, Character, Quest log, Map, Professions, Help |
 | O / Esc | Settings: graphics, volumes, interface, camera controls (Esc opens them when nothing else is open) |

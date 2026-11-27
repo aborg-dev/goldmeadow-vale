@@ -31,12 +31,13 @@ function fillCircle(getPos, radius, dur, color = 0xff3a1a) {
   });
 }
 /** A lane on the ground ahead of something about to charge or pounce. */
-function lane(m, length, width, dur, color = 0xff6a1a) {
+function lane(m, length, width, dur, color = 0xff6a1a, mv = null) {
   const geo = new THREE.PlaneGeometry(width, length); geo.translate(0, length / 2, 0);
   const mesh = flat(geo, color, 0.25);
   return add(mesh, dur, (k) => {
     mesh.position.set(m.pos.x, groundY(m.pos.x, m.pos.z) + 0.02, m.pos.z);
-    mesh.rotation.set(-Math.PI / 2, 0, -m.yaw + Math.PI); // lie along the way it faces
+    const yaw = m.ai && m.ai.yaw != null && m.ai.move === mv ? m.ai.yaw : m.yaw; // along its aim (where it'll actually go)
+    mesh.rotation.set(-Math.PI / 2, 0, -yaw + Math.PI);
     mesh.material.opacity = 0.12 + 0.3 * k; mesh.scale.y = 0.3 + 0.7 * k;
   });
 }
@@ -61,7 +62,7 @@ function onTelegraph(m, mv, at, spots) {
   else if (mv.kind === 'ground') {
     if (spots) for (const p of spots) fillCircle(() => p, mv.radius, dur, 0xb84aff);
     else fillCircle(() => (m.ai && m.ai.phase === 'windup' ? m.ai.at : at), mv.radius, dur, mv.school === 'fire' ? 0xff5a1a : 0xc89a3a);
-  } else if (mv.kind === 'charge' || mv.kind === 'lunge') lane(m, mv.dist, (m.radius || 0.6) * 2 + 0.6, dur);
+  } else if (mv.kind === 'charge' || mv.kind === 'lunge') lane(m, mv.dist, (m.radius || 0.6) * 2 + 0.6, dur, undefined, mv);
   if (mv.block === false) headMark(m, dur, 0xff3a2a);
   else if (mv.heavy) headMark(m, dur, 0xffb03a);
   if (mv.block === false || mv.heavy || mv.kind === 'charge') sfx('telegraph', { pos: m.pos, heavy: mv.heavy || mv.block === false, kind: m.def.model });

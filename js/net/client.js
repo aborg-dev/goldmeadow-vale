@@ -145,6 +145,8 @@ function track(m) {
 
 // what's about you shows the moment it arrives, not after the smoothing delay: your damage numbers,
 // messages, the hit you landed (its sound, the pause, the flinch), the blow that landed on you
+const REDRAW = new Set(['quests', 'done', 'bag', 'money', 'equip', 'xp', 'level', 'prof', 'title']);
+let later = [];
 const PERSONAL = new Set(['float', 'chat', 'refresh', 'castbar', 'lootWindow', 'error', 'hitstop', 'toast', 'bigText', 'deathScreen', 'talk', 'openNpc', 'levelup']);
 const ABOUT = new Set(['hit', 'strike', 'swing', 'impact', 'parry', 'stagger', 'skill']);
 const mentions = (args, id) => args.some(a => a && a.$e === id || a && a.src && a.src.$e === id);
@@ -200,6 +202,9 @@ function now(m) {
   const me = G.player; if (!me) return;
   // your own state first (it isn't smoothed), and the loot of any corpse you're opening
   const mine = m.e.find(([id]) => id === NET.you); if (mine) { applyFields(me, mine[1], m.t); mine.done = true; }
+  // your quests, bags, money or gear just changed here: redraw what shows them (the server's "refresh"
+  // may have come a moment before the change itself)
+  if (mine && Object.keys(mine[1]).some(k => REDRAW.has(k))) later.push(() => { emit('refresh', 'all'); emit('refresh', 'tracker'); if ('xp' in mine[1] || 'level' in mine[1]) emit('refresh', 'xp'); });
   for (const ev of m.ev) {
     const [type, ...args] = ev;
     if (!(PERSONAL.has(type) || ABOUT.has(type) && mentions(args, NET.you))) continue;
@@ -208,6 +213,7 @@ function now(m) {
     ev.done = true;
     try { emit(type, ...args.map(a => dec(a, ents))); } catch (e) { console.warn('net event', type, e); }
   }
+  for (const f of later.splice(0)) { try { f(); } catch (e) { console.warn('net redraw', e); } }
 }
 
 /** Copy a snapshot's fields onto an entity (t: the snapshot's time, for smoothing positions). */

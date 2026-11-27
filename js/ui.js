@@ -635,7 +635,7 @@ export function refreshAll() {
   if ($('bagWin').style.display === 'block') renderBags();
   if ($('charWin').style.display === 'block') renderChar();
   if ($('questWin').style.display === 'block') renderQuestLog();
-  if ($('npcWin').style.display === 'block' && npcView === 'vendor') renderNpc();
+  if ($('npcWin').style.display === 'block' && npcView !== 'quest') renderNpc(); // (the conversation's quest list too: online, a change can come just after)
   if ($('profWin').style.display === 'block') renderProfessions();
   refreshTracker();
   $('moneyBar').innerHTML = moneyStr(G.player.money);

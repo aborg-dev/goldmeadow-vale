@@ -103,10 +103,11 @@ function render(t) {
 }
 
 // ---------------- input ----------------
-// Action combat (sim/combat.js), keyboard and mouse in the manner of Valheim: click the game to capture the
-// mouse, which then turns the camera; W A S D move relative to it and you turn to run that way, except while
-// blocking or attacking (then you face the crosshair and sidestep); the crosshair is where you attack. Alt, Esc
-// or opening a window frees the cursor.
+// Action combat (sim/combat.js), keyboard and mouse in the manner of Valheim. There's no separate "free
+// mouse" mode: while you play, the mouse is captured and turns the camera (the crosshair is where you
+// attack); a window or the menu (Esc) brings the cursor out, and closing the last one captures it again.
+// W A S D move relative to the camera and you turn to run that way, except while blocking or attacking
+// (then you face the crosshair and sidestep).
 const keys = new Set();
 const mouse = { left: false, right: false, lastX: 0, lastY: 0 };
 const cam = { yaw: Math.PI, pitch: 0.28, dist: 7.5, targetDist: 7.5 };
@@ -116,13 +117,26 @@ let autorun = false, jumpQueued = false, started = false;
 function typing() { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA'); }
 const canvas = renderer.domElement;
 const locked = () => document.pointerLockElement === canvas;
+/** Something on screen wants the cursor: a window, the menu, the death screen, the chat box. */
+const needsCursor = () => UI.anyWindowOpen() || $('deathWin').style.display === 'block' || typing();
+let lockAsked = 0, ownUnlock = false;
 function lockMouse() {
-  if (locked() || UI.anyWindowOpen() || !started) return;
-  try { const r = canvas.requestPointerLock({ unadjustedMovement: true }); if (r && r.catch) r.catch(() => { try { canvas.requestPointerLock(); } catch (e) { /* no pointer lock here */ } }); } catch (e) { /* no pointer lock here */ }
+  if (locked() || needsCursor() || !started || performance.now() - lockAsked < 600) return;
+  lockAsked = performance.now();
+  const quiet = (r) => { if (r && r.catch) r.catch(() => { /* not now (no click or key yet): the next one */ }); };
+  try {
+    const r = canvas.requestPointerLock({ unadjustedMovement: true });
+    if (r && r.catch) r.catch((e) => { if (e && e.name === 'NotSupportedError') { try { quiet(canvas.requestPointerLock()); } catch (err) { /* no pointer lock here */ } } });
+  } catch (e) { /* no pointer lock here */ }
 }
-function unlockMouse() { if (locked()) document.exitPointerLock(); }
+function unlockMouse() { if (locked()) { ownUnlock = true; document.exitPointerLock(); } }
 document.addEventListener('pointerlockchange', () => {
-  if (!locked()) { mouse.left = mouse.right = false; }
+  if (!locked()) {
+    mouse.left = mouse.right = false;
+    // the browser let go of the mouse (Esc, switching away): that's the menu, as in any game
+    if (started && !ownUnlock && !needsCursor()) { UI.toggleWindow('optWin', true); }
+    ownUnlock = false;
+  }
   document.body.classList.toggle('aiming', locked());
 });
 
@@ -135,7 +149,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (k === 'tab') { e.preventDefault(); return; }
-  if (k === 'alt') { e.preventDefault(); unlockMouse(); return; }
+  if (k === 'alt') { e.preventDefault(); return; } // (the browser's menu key: nothing)
   // an open dialogue (loot, a conversation, the death screen) takes its keys first: 1-9, E, Q
   if (!e.repeat && UI.dialogueKey(k)) { e.preventDefault(); return; }
   if (e.repeat && !'wasd '.includes(k)) return;
@@ -397,6 +411,7 @@ async function startGame(save, fresh) {
   UI.initUI();
   updateMarkers();
   started = true;
+  lockMouse(); // (the Enter World click lets the page take the mouse straight away)
   cam.yaw = G.player.yaw;
   UI.zoneText(ZONE_NAME, 'Ashford');
   UI.chat(`Welcome to ${ZONE_NAME}, ${G.player.name}!`, 'sys');
@@ -487,7 +502,10 @@ function frame(now) {
   Object.assign(press, { attack: false, attackUp: false, heavy: false, dodge: false, skill: null });
   jumpQueued = false;
   if (UI.anyWindowOpen() && document.activeElement && document.activeElement.tagName === 'INPUT') { input.fwd = input.strafe = 0; }
-  if (UI.anyWindowOpen() && locked()) unlockMouse(); // a window the game opened (loot, death, dialogue) needs the cursor
+  // the cursor is out exactly while something on screen needs it: closing the last window (a key or a
+  // click, which lets the page take the mouse back) captures it again
+  if (needsCursor()) { if (locked()) unlockMouse(); }
+  else if (!locked() && !fakeLock && (navigator.userActivation ? navigator.userActivation.isActive : false)) lockMouse();
   if (G.hovered && !G.hovered.dead) { if (G.target !== G.hovered) setTarget(G.hovered); G.targetUntil = G.t + 4; }
   if (NET.on || NET.ws) { // online (or was: once disconnected, the world just stands still)
     netFrame(dt, input);

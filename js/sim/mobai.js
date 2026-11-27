@@ -178,7 +178,7 @@ export function mobCombat(m, dt, tgt) {
       if (mv.backstep && t < 0.35) { stepMob(m, m.yaw + Math.PI, mv.backstep / 0.35 * dt); return 4; }
       // a melee swing keeps coming if its target backs off (stepping away isn't a dodge; rolling is)
       if (mv.kind === 'arc' && dp > mv.reach * 0.55) { const sp = k.speed * 0.6 * slow; stepMob(m, ai.yaw, sp * dt); return sp; }
-    }
+    } else m.yaw = turnTo(m.yaw, ai.yaw, dt * 20); // locked in: it faces where it's about to go
     if (t >= mv.windup) strikeNow(m, mv, tgt);
     return 0;
   }
